@@ -21,6 +21,8 @@ def nice_step(value):
 
 class Map(QWidget):
     inspected = Signal(list)
+    viewport_changed = Signal()
+    rank_selected = Signal(list)
 
     def __init__(self):
         super().__init__()
@@ -31,6 +33,10 @@ class Map(QWidget):
         self.zoom = 2
         self.world = self.tiles = self.drag = self.selected = None
         self.rows = []
+        self.scene = None
+        self.marks = []
+        self.redraw = QTimer(self, singleShot=True, interval=90)
+        self.redraw.timeout.connect(self.viewport_changed)
         self.badges = []
         self.lines = True
         self.online = False
@@ -79,25 +85,67 @@ class Map(QWidget):
     def resizeEvent(self, event):
         self.layout_controls()
         self.pause.start()
+        if self.scene:
+            self.redraw.start()
 
     def fit(self):
         if self.rows:
-            xs, ys = zip(*(r["xy"] for r in self.rows))
-            self.center = QPointF((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
-            limit = min((self.width() - 140) / max(max(xs) - min(xs), 1e-10),
-                        (self.height() - 140) / max(max(ys) - min(ys), 1e-10))
+            if self.scene:
+                west, east, north, south = self.scene.bounds
+            else:
+                xs, ys = zip(*(r["xy"] for r in self.rows))
+                west, east, north, south = min(xs), max(xs), min(ys), max(ys)
+            self.center = QPointF((west + east) / 2, (north + south) / 2)
+            limit = min((self.width() - 140) / max(east - west, 1e-10),
+                        (self.height() - 140) / max(south - north, 1e-10))
             self.zoom = min(17, max(0, floor(log2(limit / 256))))
+        if self.scene:
+            self.redraw.start()
         self.pause.start()
         self.update()
 
-    def set_rows(self, rows, fit=True):
+    def set_rows(self, rows, fit=True, scene=None):
+        self.redraw.stop()
+        self.scene = scene
+        self.marks = []
+        self.badges.clear()
         self.rows = rows
         self.selected = None
         self.inspected.emit([])
         if fit:
             self.fit()
         else:
+            if self.scene:
+                self.redraw.start()
             self.update()
+
+    def viewport(self):
+        origin = self.center * self.scale - self.middle
+        return origin.x(), origin.y(), self.scale, self.width(), self.height()
+
+    def mark_position(self, mark):
+        return (QPointF(mark.x, mark.y) - self.center) * self.scale + self.middle
+
+    def pick_mark(self, pos):
+        nearest = None
+        best = float("inf")
+        nearby = []
+        for mark in self.marks:
+            offset = self.mark_position(mark) - pos
+            distance = QPointF.dotProduct(offset, offset)
+            if mark.count == 1 and distance <= 100:
+                nearby.append((distance, mark.rank))
+            if distance < best and distance <= (21 if mark.count > 1 else 10)**2:
+                nearest, best = mark, distance
+        if nearest is None:
+            self.selected = None
+            self.inspected.emit([])
+            self.update()
+        elif nearest.count > 1 and self.zoom < 19:
+            self.zoom = min(19, self.zoom + 2)
+            self.move_center(QPointF(nearest.x, nearest.y))
+        else:
+            self.rank_selected.emit([rank for _, rank in sorted(nearby)] or [nearest.rank])
 
     def highlight(self, row):
         self.selected = row
@@ -115,6 +163,8 @@ class Map(QWidget):
 
     def move_center(self, center):
         self.center = QPointF(max(0, min(1, center.x())), max(0, min(1, center.y())))
+        if self.scene:
+            self.redraw.start()
         self.pause.start()
         self.update()
 
@@ -139,6 +189,9 @@ class Map(QWidget):
             self.setCursor(Qt.OpenHandCursor)
             self.pause.start()
             if (event.position() - origin).manhattanLength() < 5:
+                if self.scene:
+                    self.pick_mark(event.position())
+                    return
                 hits = []
                 for pos, group in self.badges:
                     d = pos - event.position()
@@ -216,6 +269,44 @@ class Map(QWidget):
         if self.online:
             self.draw_tiles(p, left, top)
 
+        if self.scene:
+            self.paint_overview(p)
+        else:
+            self.paint_rows(p)
+        self.paint_foreground(p)
+
+    def paint_overview(self, p):
+        previous = None
+        active = self.selected["segment_id"] if self.selected else None
+        for mark in self.marks:
+            pos = self.mark_position(mark)
+            ink = QColor(color(mark.source) if mark.source else "#203d50")
+            if mark.count > 1:
+                previous = None
+                radius = 15 if mark.count < 100 else 19
+                p.setPen(QPen(QColor("#c92547") if mark.conflict else Qt.white, 2))
+                p.setBrush(ink)
+                p.drawEllipse(pos, radius, radius)
+                p.setPen(Qt.white)
+                text = str(mark.count)
+                if mark.count >= 1_000_000:
+                    text = f"{mark.count / 1_000_000:.1f}M"
+                elif mark.count >= 1000:
+                    text = f"{mark.count // 1000}k"
+                p.drawText(QRectF(pos.x() - 25, pos.y() - 15, 50, 30), Qt.AlignCenter, text)
+                continue
+            if active and active != mark.segment:
+                ink.setAlpha(115)
+            if (self.lines and previous and previous.rank + 1 == mark.rank
+                    and previous.segment == mark.segment):
+                p.setPen(QPen(ink, 4 if active == mark.segment else 2))
+                p.drawLine(self.mark_position(previous), pos)
+            p.setPen(QPen(QColor("#c92547") if mark.conflict else Qt.white, 1.4))
+            p.setBrush(ink)
+            p.drawEllipse(pos, 4.5, 4.5)
+            previous = mark
+
+    def paint_rows(self, p):
         previous = None
         visible = []
         bounds = QRectF(self.rect()).adjusted(-8, -8, 8, 8)
@@ -263,6 +354,8 @@ class Map(QWidget):
                 p.drawArc(box, round(i * arc), round(arc))
             p.setPen(QColor("#163548"))
             p.drawText(box, Qt.AlignCenter, str(len(group)) if len(group) < 1000 else "1k+")
+
+    def paint_foreground(self, p):
         if self.selected:
             pos = self.screen(self.selected)
             p.setBrush(QColor("#102f45"))

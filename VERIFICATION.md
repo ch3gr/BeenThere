@@ -1,5 +1,19 @@
 # Verification
 
+## Large histories
+
+On Windows, tested a personal database with 1,217,708 distinct points using read-only queries. Checked all 100 timeline bins, the total segment and conflict counts, all 40,000 point records from playback pages 1 and 60, and a final 24-hour interval with a 1,000 m limit against the original SQLite queries. The map overview covered every point. Verified cluster zoom, panning to a detailed viewport and cross-page selection on DISPLAY3. Synthetic tests also cover filtered duplicates, exclusions, conflict flags, cache invalidation and nearby points across pages.
+
+Single-run timings in this workspace are indicative. The new first view took 4.63 s including index construction, then 0.08 s for world grouping. The old first page and timeline queries together took 1.60 s and displayed only the first 20,000 points.
+
+| Operation | Earlier implementation | Indexed desktop |
+| --- | ---: | ---: |
+| Page 60 | 4.76 s | 0.20 s |
+| Last 24 hours with 1,000 m limit | 12.83 s | 0.17 s |
+| Synthetic million-row CSV import, including segment rebuild | 68.6 s | 55.3 s |
+
+Page and filter timings exclude the initial build. The new measurements include preparing the selected playback page and timeline. Import timings used separate new databases and the same generated CSV. Run the benchmark commands in README.md to measure the current version. Larger histories and lower-memory systems may have different performance.
+
 ## Interrupted SQLite writes
 
 Reproduced SQLite error 776 (`SQLITE_READONLY_ROLLBACK`) on an interrupted transaction. Checked recovery on a copy before opening the original. The recovered database passed integrity and foreign-key checks and contained zero sources following the user's removals. Verified a subsequent read-only open. Synthetic tests interrupt a writer process after it spills dirty pages, check recovery after source removal and with committed observations present, and verify that an unrelated application database is left untouched.

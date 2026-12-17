@@ -14,12 +14,20 @@ Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location
 
 ## Explore the timeline
 
-The **Coverage** strip under the map shows the entire UTC interval for the checked sources, including points beyond the current map page. The total counts distinct time-position pairs. Each bar covers one of up to 100 equal intervals. Its height uses a logarithmic scale so sparse periods stay visible. A source color means one representative source contributed the points. Navy indicates a mix. Hover for the count and exact first and last times.
+The map and **Coverage** strip show the entire UTC interval for the checked sources, across all playback pages. The total counts distinct time-position pairs. Each bar covers one of up to 100 equal intervals. Its height uses a logarithmic scale so sparse periods stay visible. A source color means one representative source contributed the points. Navy indicates a mix. Hover for the count and exact first and last times.
 
 - Click a bar to fit its observations, drag horizontally in either direction to select an interval, or scroll over the timeline to zoom. The date fields, map and CSV export follow the selection.
 - Select **Day**, **Month** or **Year** between the arrows. The arrows skip empty UTC periods and wrap around. From the full history, the right arrow opens the earliest recorded period.
 - **Back** revisits earlier timeline selections. **All time** or a right-click on the strip restores the database date range. **Show all** restores hidden sources.
 - Click a map point to mark its timestamp with a vertical line on the timeline.
+
+## Large histories
+
+- **Fit visible** fits the entire filtered interval. For large selections, click a count circle to zoom toward that group. The map recalculates groups after panning or zooming. Navy circles combine sources. Red outlines indicate conflicts. Abbreviated counts are approximate, while the point total above the map is exact.
+- With up to 2,500 fixes in the viewport the detailed overlay draws individual points and lines between consecutive visible observations in the same segment. Denser areas show counts. Zoom in or narrow the time range to reveal tracks. At maximum zoom a dense cluster selects a representative observation.
+- Click an individual point anywhere to load its playback page without resetting your zoom. The inspector arrows step between nearby points even across pages. Each playback page holds up to 20,000 observations. The timeline and CSV export cover all matching pages.
+- The first large view builds an in-memory index on a worker. Progress appears in the status bar. The app reuses it until a database edit or reopen. Allow roughly 120 MB of index and projection arrays per million points, plus temporary working memory, page details and Qt. Close and reopen the database if another application edits it.
+- Imports report file number, processed records, percentage of input bytes read and segment rebuilding progress. Buffered parsing can read ahead. Wait for the save to finish before closing the app.
 
 ## Playback and saved views
 
@@ -40,7 +48,7 @@ The **Coverage** strip under the map shows the entire UTC interval for the check
 
 ## Set up and run in PowerShell
 
-Run from the repository root. This workspace already has a local `.venv`. The development machine had Python 3.13.14, 3.12.11 and 3.10.17 installed. The app was tested on 64-bit CPython 3.12.11. The pinned dependencies include the Qt Essentials distribution, a streaming JSON reader, a defensive XML reader and IANA timezone data.
+Run from the repository root. This workspace already has a local `.venv`. The development machine had Python 3.13.14, 3.12.11 and 3.10.17 installed. The app was tested on 64-bit CPython 3.12.11. The pinned dependencies include Qt Essentials, NumPy for large views, a streaming JSON reader, a defensive XML reader and IANA timezone data.
 
 ```powershell
 # Fresh checkout with uv and Python 3.12 already installed
@@ -53,6 +61,10 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 
 # Run the synthetic tests, including the offscreen Qt window
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+
+# Optional performance checks. The first is read-only. The second uses temporary files.
+.\.venv\Scripts\python.exe -m examples.benchmark --database .\data\history.sqlite
+.\.venv\Scripts\python.exe -m examples.benchmark --synthetic 1000000
 ```
 
 If using a regular Python 3.12 installation with pip, replace the two uv commands with `python -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Activation is optional. No Qt SDK, WebEngine, JavaScript, web server or separate application is required.
@@ -109,6 +121,6 @@ The view collapses exact time, latitude and longitude matches. Raw metadata rema
 ## Implementation and limits
 
 - `location_history/` contains the Qt-independent importers, SQLite access, source management, quality reports, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, playback, review dialogs, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
-- JSON and CSV stream. KML holds one track's elements at a time. The map receives up to 20,000 chronological points per page. **Fit visible** fits the displayed page. Full-resolution export streams every matching row.
-- Segment rebuilding scans the history after imports and gap changes. Source-filtered queries can scan earlier observations. Multi-million-row performance has yet to be measured. The display uses Web Mercator with latitude clipped near ±85.05°. Very close points can overlap. Use inspection to step through them.
+- JSON and CSV stream. KML holds one track's elements at a time. Full-resolution export streams every matching row. Imports, exclusions and gap changes rebuild segments. Filtered exports and reports may still scan earlier observations.
+- The display uses Web Mercator with latitude clipped near ±85.05°. The desktop index keeps double precision coordinates and millisecond times. SQLite retains full metadata, and the standalone query example still requires only the Python standard library.
 - [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run so far. Later work includes real overlap resolution, source priorities and additional adapters.

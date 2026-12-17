@@ -15,6 +15,7 @@ from location_history.operation import Cancelled, Operation
 from location_history.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
 from .map import Map, color
+from .overview import DETAIL_LIMIT, MapCache
 from .playback import Playback
 from .review import ReviewDialog, SourceDialog, confirm, csv_zone
 from .timeline import Timeline
@@ -28,12 +29,16 @@ def stamp(t):
     return utc(t).toString("yyyy-MM-dd HH:mm:ss.zzz")
 
 
-def load_page(path, start, end, ids, index, accuracy):
-    rows, more = store.page(path, start, end, ids, index, accuracy)
-    buckets = coverage(path, start, end, ids, accuracy)
+def load_page(path, start, end, ids, index, accuracy, cache=None):
+    if cache is not None:
+        rows, more, buckets, scene = cache.load(start, end, ids, index, accuracy)
+    else:
+        rows, more = store.page(path, start, end, ids, index, accuracy)
+        buckets = coverage(path, start, end, ids, accuracy)
+        scene = None
     for i, row in enumerate(rows):
         row["page_index"] = i
-    return prepare(rows), more, buckets
+    return prepare(rows), more, buckets, scene
 
 
 def button(text, callback, name=""):
@@ -86,6 +91,7 @@ class Window(QMainWindow):
         super().__init__()
         self.settings = settings
         self.restore_view = None
+        self.cache = self.viewport_job = None
         self.setWindowTitle("Location History")
         self.resize(1300, 880)
         self.path = None
@@ -146,6 +152,8 @@ class Window(QMainWindow):
         bar.addWidget(self.online)
         right.addWidget(tools)
         self.map = Map()
+        self.map.viewport_changed.connect(self.request_viewport)
+        self.map.rank_selected.connect(self.inspect_rank)
         right.addWidget(self.map, 1)
         self.build_timeline(right)
         self.playback = Playback()
@@ -311,17 +319,21 @@ class Window(QMainWindow):
     @Slot(int, str)
     def progress(self, key, text):
         job = self.jobs.get(key)
-        if job and job[2] and not job[3].cancelled.is_set():
+        if job and (job[2] or job[1] == self.generation) and not job[3].cancelled.is_set():
             self.message.setText(text)
 
     def invalidate_view(self):
         self.generation += 1
+        if self.viewport_job:
+            self.viewport_job.cancel()
         for _, generation, _, operation in self.jobs.values():
             if generation is not None:
                 operation.cancel()
 
     def cancel_active(self):
         self.playback.stop()
+        if self.viewport_job:
+            self.viewport_job.cancel()
         if self.map.tiles and self.map.tiles.pending:
             self.online.setChecked(False)
         requested = False
@@ -338,7 +350,7 @@ class Window(QMainWindow):
     def cancelled_view(self):
         # A previous page may belong to a different database or set of filters.
         self.restore_view = None
-        self.display(([], False, []))
+        self.display(([], False, [], None))
         self.export.setEnabled(False)
         self.count.setText("View cancelled")
         self.retry.show()
@@ -396,6 +408,39 @@ class Window(QMainWindow):
         self.map.world = world
         self.map.update()
 
+    def reset_cache(self):
+        size = sum(source["accepted"] for source in self.sources)
+        self.cache = MapCache(self.path) if size > DETAIL_LIMIT else None
+
+    def request_viewport(self):
+        scene = self.map.scene
+        if scene is None or self.timeline.loading or self.busy:
+            return
+        if self.viewport_job:
+            self.viewport_job.cancel()
+        bounds = self.map.viewport()
+
+        def display_marks(marks):
+            if self.map.scene is scene and bounds == self.map.viewport():
+                self.map.marks = marks
+                self.map.update()
+
+        self.viewport_job = self.run(partial(scene.viewport, *bounds), display_marks)
+
+    def inspect_rank(self, ranks, position=0):
+        if self.busy or self.timeline.loading:
+            return
+        page, index = divmod(ranks[position], store.PAGE_SIZE)
+        if page == self.index:
+            self.inspect([self.map.rows[index]])
+            if len(ranks) > 1:
+                self.nearby = ranks, position
+                self.position.setText(f"{position + 1} / {len(ranks)}")
+                for widget in (self.prev, self.next, self.position):
+                    widget.show()
+        else:
+            self.refresh(page, inspect_index=(ranks, position))
+
     def choose(self, create):
         dialog = QFileDialog.getSaveFileName if create else QFileDialog.getOpenFileName
         name, _ = dialog(self, "New database" if create else "Open database", "",
@@ -420,6 +465,7 @@ class Window(QMainWindow):
         self.filename.setText(self.filename.fontMetrics().elidedText(path.name, Qt.ElideMiddle, 220))
         self.filename.setToolTip(str(path))
         self.sources, gap = result
+        self.reset_cache()
         self.saved_gap = gap
         saved = self.saved_view() if restore else None
         self.restore_view = saved
@@ -503,7 +549,7 @@ class Window(QMainWindow):
         self.export.setEnabled(False)
         self.debounce.start()
 
-    def refresh(self, index=0, *, playback=None, focus=None):
+    def refresh(self, index=0, *, playback=None, focus=None, inspect_index=None):
         self.retry.hide()
         self.message.setText("Loading map and timeline…")
         self.debounce.stop()
@@ -517,14 +563,15 @@ class Window(QMainWindow):
         self.export.setEnabled(False)
         self.count.setText("Loading…")
         if args[1] > args[2]:
-            self.display(([], False, []))
+            self.display(([], False, [], None))
             self.message.setText("The start must be at or before the end.")
             return
-        self.run(partial(load_page, *args, self.index, self.accuracy.value()),
-                 partial(self.display, playback=playback, focus=focus), generation=self.generation)
+        self.run(partial(load_page, *args, self.index, self.accuracy.value(), self.cache),
+                 partial(self.display, playback=playback, focus=focus, inspect_index=inspect_index),
+                 generation=self.generation)
 
-    def display(self, result, playback=None, focus=None):
-        rows, more, buckets = result
+    def display(self, result, playback=None, focus=None, inspect_index=None):
+        rows, more, buckets, scene = result
         if not rows and self.index and buckets:
             self.refresh()
             return
@@ -536,12 +583,18 @@ class Window(QMainWindow):
         self.playback.load(rows, self.index, more)
         self.playback.setEnabled(True)
         self.omit.setEnabled(True)
-        self.map.set_rows(rows, fit=self.restore_view is None)
+        fit = self.restore_view is None and inspect_index is None and not (playback and scene)
+        self.map.set_rows(rows, fit=fit, scene=scene)
         if self.restore_view:
             self.map.zoom = self.restore_view["zoom"]
             self.map.move_center(QPointF(*self.restore_view["center"]))
             self.restore_view = None
-        if playback and rows:
+        if scene:
+            self.map.redraw.stop()
+            self.request_viewport()
+        if inspect_index is not None and rows:
+            self.inspect_rank(*inspect_index)
+        elif playback and rows:
             step, playing = playback
             self.playback.scrub(len(rows) - 1 if step < 0 and not playing else 0)
             if playing:
@@ -551,6 +604,13 @@ class Window(QMainWindow):
                 if all(row[k] == focus[k] for k in management.POINT_KEY):
                     self.inspect([row])
                     break
+        if scene:
+            total = len(scene.x)
+            pages = (total + store.PAGE_SIZE - 1) // store.PAGE_SIZE
+            self.count.setText(f"{total:,} points  ·  Playback {self.index+1}/{pages}")
+            self.message.setText(f"{scene.segment_count:,} segments  ·  {scene.conflict_count:,} conflicts"
+                                 "  ·  Click a cluster to zoom or a point to inspect it. Playback uses pages.")
+            return
         page = f"  ·  Page {self.index + 1}" if self.index or more else ""
         self.count.setText(f"{len(rows):,} points{page}")
         segments = len({r["segment_id"] for r in rows})
@@ -588,6 +648,7 @@ class Window(QMainWindow):
         gap = self.gap.value()
         def applied(_):
             self.saved_gap = gap
+            self.reset_cache()
             self.refresh()
         self.run(partial(store.set_gap, self.path, gap), applied, lock=True)
 
@@ -631,8 +692,12 @@ class Window(QMainWindow):
 
     def exclude(self, row, excluded):
         self.message.setText("Updating exclusions…")
+        def applied(_):
+            self.reset_cache()
+            self.refresh(self.index)
+
         self.run(partial(management.set_excluded, self.path, row, excluded),
-                 lambda _: self.refresh(self.index), lock=True)
+                 applied, lock=True)
 
     def show_issue(self, row):
         if "last" in row:
@@ -666,6 +731,7 @@ class Window(QMainWindow):
         self.map.set_online(enabled)
 
     def inspect(self, hits, playback=False):
+        self.nearby = None
         if not playback:
             self.playback.stop()
         self.omit.setVisible(bool(hits))
@@ -681,6 +747,10 @@ class Window(QMainWindow):
             self.detail.setText("Click a point to inspect it.\nDrag to pan  ·  Scroll to zoom")
 
     def step(self, delta):
+        if self.nearby:
+            ranks, position = self.nearby
+            self.inspect_rank(ranks, (position + delta) % len(ranks))
+            return
         self.hit_index = (self.hit_index + delta) % len(self.hits)
         row = self.hits[self.hit_index]
         self.timeline.marker = row["timestamp_ms"]

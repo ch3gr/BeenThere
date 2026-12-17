@@ -118,6 +118,31 @@ class DesktopTests(unittest.TestCase):
         self.settle()
         self.assertEqual(len(w.map.rows), 4)
 
+    def test_large_view_selects_across_pages_and_invalidates_after_edit(self):
+        w = self.window
+        with patch("desktop.window.DETAIL_LIMIT", 3), patch("desktop.overview.DETAIL_LIMIT", 3), \
+                patch.object(store, "PAGE_SIZE", 2):
+            w.open_path(w.path)
+            self.settle()
+            self.assertEqual(len(w.map.rows), 2)
+            self.assertEqual(len(w.map.scene.x), 6)
+            self.assertEqual(sum(m.count for m in w.map.marks), 6)
+            before = w.map.center, w.map.zoom
+            w.inspect_rank([4, 1])
+            self.settle()
+            self.assertEqual((w.index, w.playback.index), (2, 0))
+            self.assertEqual((w.map.center, w.map.zoom), before)
+            w.next.click()
+            self.settle()
+            self.assertEqual((w.index, w.playback.index), (0, 1))
+            self.assertEqual(w.position.text(), "2 / 2")
+            first_index = w.cache.index
+            w.exclude(w.map.selected, True)
+            self.settle()
+            self.assertIsNot(w.cache.index, first_index)
+            self.assertEqual(len(w.map.scene.x), 5)
+            self.assertEqual(sum(b.count for b in w.timeline.buckets), 5)
+
     def test_map_navigation_and_inspection(self):
         w = self.window
         m = w.map

@@ -6,6 +6,7 @@ from itertools import zip_longest
 import json
 import math
 import re
+from typing import NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from defusedxml.ElementTree import iterparse
@@ -15,8 +16,7 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MILLISECOND = timedelta(milliseconds=1)
 
 
-@dataclass(frozen=True)
-class Sample:
+class Sample(NamedTuple):
     timestamp_ms: int
     latitude: float
     longitude: float

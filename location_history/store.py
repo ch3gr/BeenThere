@@ -1,7 +1,6 @@
 """SQLite v1. Open a fresh connection in each calling worker."""
 from collections import Counter
 from contextlib import closing, contextmanager
-from dataclasses import astuple
 from hashlib import sha256
 from io import BufferedReader, FileIO, TextIOWrapper
 from itertools import groupby, islice
@@ -74,6 +73,8 @@ def connect(path, *, write=False, initialize=False):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA trusted_schema=OFF")
+        if write:
+            db.execute("PRAGMA cache_size=-65536")
         if not initialize:
             if (db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or
                     db.execute("PRAGMA user_version").fetchone()[0] != VERSION):
@@ -188,14 +189,16 @@ def _input_stream(path, is_csv):
     return TextIOWrapper(stream, encoding="utf-8-sig", newline="") if is_csv else stream
 
 
-def _import(db, path, timezone):
+def _import(db, path, timezone, batch=""):
     ext = path.suffix.lower()
     if ext not in READERS:
         raise ValueError(f"Unsupported file type: {ext}")
     is_csv = ext == ".csv"
     zone = parse_zone(timezone) if is_csv else None
     decision = timezone if is_csv else "Embedded offset"
-    checkpoint(f"Checking {path.name}…")
+    size = path.stat().st_size
+    title = f"{batch}{path.name}"
+    checkpoint(f"Checking {title}…")
     fingerprint = sha256()
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
@@ -213,10 +216,15 @@ def _import(db, path, timezone):
     warnings = Counter()
     accepted = duplicate = rejected = 0
     first = last = None
-    checkpoint(f"Importing {path.name}…")
+    checkpoint(f"Importing {title}…")
     with _input_stream(path, is_csv) as stream:
+        binary = stream.buffer if is_csv else stream
         for index, row in enumerate(READERS[ext](stream, zone), 1):
-            checkpoint(f"Importing {path.name} · {index:,} records" if index % 5000 == 0 else None)
+            if index % 5000 == 0:
+                percent = binary.tell() * 100 // max(1, size)
+                checkpoint(f"Importing {title} · {index:,} records · {percent}% read")
+            else:
+                checkpoint()
             if isinstance(row, Rejection):
                 db.execute("INSERT INTO rejected_rows VALUES(?,?,?,?)",
                            (sid, index, row.reason, row.raw))
@@ -233,7 +241,7 @@ def _import(db, path, timezone):
                           (t, row.latitude, row.longitude)).fetchone():
                 duplicate += 1
             db.execute("INSERT INTO observations VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?)",
-                       (sid, index, *astuple(row)))
+                       (sid, index, *row))
             accepted += 1
     notes = ", ".join(f"{n} × {reason}" for reason, n in warnings.items())
     if not accepted:
@@ -276,21 +284,27 @@ def _derive(db, ids=None, max_accuracy=None):
                     or t - previous[1] > gap or abs(row["longitude"] - previous[2]) > 180):
                 segment += 1
             previous = None if conflict else (identity, t, row["longitude"])
-            yield row, segment, int(conflict), json.dumps(sorted(contributors))
+            sources = f"[{row['source_id']}]" if len(contributors) == 1 else json.dumps(sorted(contributors))
+            yield row, segment, int(conflict), sources
 
 
 def _rebuild(db):
     checkpoint("Rebuilding track segments…")
     db.execute("DELETE FROM segments")
-    db.executemany("INSERT INTO segments VALUES (?,?,?,?)",
-                   ((row["id"], segment, conflict, ids)
-                    for row, segment, conflict, ids in _derive(db)))
+    def segments():
+        for i, (row, segment, conflict, ids) in enumerate(_derive(db), 1):
+            if i % 25000 == 0:
+                checkpoint(f"Rebuilding track segments · {i:,} points")
+            yield row["id"], segment, conflict, ids
+    db.executemany("INSERT INTO segments VALUES (?,?,?,?)", segments())
 
 
 def import_files(path, files, timezone=None):
     with connect(path, write=True) as db:
         _extensions(db)
-        added = sum(_import(db, Path(file), timezone) for file in files)
+        files = list(files)
+        added = sum(_import(db, Path(file), timezone, f"{i}/{len(files)} · ")
+                    for i, file in enumerate(files, 1))
         if added:
             _rebuild(db)
         return added
