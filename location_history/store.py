@@ -5,11 +5,11 @@ from hashlib import sha256
 from io import BufferedReader, FileIO, TextIOWrapper
 from itertools import groupby, islice
 from pathlib import Path
-import csv
 import json
 import sqlite3
 from time import monotonic
 
+from . import exports
 from .operation import checkpoint, current, finish
 from .readers import READERS, Rejection, parse_zone
 
@@ -344,20 +344,10 @@ def page(path, start, end, ids=None, index=0, max_accuracy=None):
         return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
+def export_track(path, output, start, end, ids=None, max_accuracy=None, options=exports.Options()):
+    with connect(path) as db:
+        return exports.write(output, _rows(db, start, end, ids, max_accuracy), COLUMNS, options)
+
+
 def export_csv(path, output, start, end, ids=None, max_accuracy=None):
-    count = 0
-    output = Path(output)
-    stream = output.open("x", encoding="utf-8", newline="")
-    try:
-        with stream, connect(path) as db:
-            writer = csv.writer(stream)
-            writer.writerow(COLUMNS)
-            for row in _rows(db, start, end, ids, max_accuracy):
-                checkpoint()
-                writer.writerow([row[key] for key in COLUMNS])
-                count += 1
-        finish()
-    except Exception:
-        output.unlink(missing_ok=True)
-        raise
-    return count
+    return export_track(path, output, start, end, ids, max_accuracy)

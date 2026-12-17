@@ -14,6 +14,7 @@ from location_history import management, store
 from location_history.operation import Cancelled, Operation
 from location_history.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
+from .export import choose_track
 from .map import Map, color
 from .overview import DETAIL_LIMIT, MapCache
 from .playback import Playback
@@ -123,7 +124,7 @@ class Window(QMainWindow):
         self.open = button("Open", lambda: self.choose(False))
         self.review = button("Review", lambda: self.dialog(ReviewDialog))
         self.consolidate = button("Consolidate", self.consolidation_dialog)
-        self.export = button("Export CSV", self.export_data)
+        self.export = button("Export…", self.export_data)
         self.add = button("+  Import", self.import_data, "primary")
         for control in (self.new, self.open, self.review, self.consolidate, self.export, self.add):
             top.addWidget(control)
@@ -659,12 +660,11 @@ class Window(QMainWindow):
         if start > end or not ids:
             QMessageBox.warning(self, "Export", "Choose a valid time range and at least one source.")
             return
-        output, _ = QFileDialog.getSaveFileName(self, "Export to a new file", "", "CSV (*.csv)")
+        scope = f"Map selection  ·  {len(ids)} source" + ("s" if len(ids) != 1 else "")
+        output, options = choose_track(self, start, end, scope)
         if output:
-            if not Path(output).suffix:
-                output += ".csv"
             self.message.setText("Exporting…")
-            self.run(partial(store.export_csv, path, output, start, end, ids, self.accuracy.value()),
+            self.run(partial(store.export_track, path, output, start, end, ids, self.accuracy.value(), options),
                      lambda n: self.message.setText(f"Exported {n:,} points to {output}"), lock=True)
 
     def dialog(self, cls, *args):

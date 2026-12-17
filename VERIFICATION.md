@@ -1,5 +1,13 @@
 # Verification
 
+## Creative exports
+
+The 51-test suite passed on Windows. The synthetic checks cover the map and consolidated export paths, XYZ timing and scale, globe geometry, source and accuracy filtering, resampling with unknown altitude, segment breaks, singletons, multipart GeoJSON, cancellation and protection against overwrites.
+
+On DISPLAY3, selected one source and a seven-day interval on the offline map. Verified the format dialog and exported 34 fixes to timed XYZ CSV, globe OBJ and GeoJSON using temporary files. Checked their timestamps, vertex and segment counts or feature sizes against the map. In a separate read-only run, compared all four formats over 31,000 points with the public SQLite query. The two CSVs and GeoJSON matched ordered timestamps and segment IDs, allowing for shared GeoJSON endpoints. Every OBJ index was present in order and each primitive stayed in one segment. The command-line XYZ export also matched 85 timestamps and segment IDs from the plain Python query.
+
+No private exports were retained. Checks used Python readers and the Location History desktop app. Importing the files in Houdini or TouchDesigner remains unverified.
+
 ## Consolidation
 
 On DISPLAY3 the read-only preview covered 1,217,708 eligible fixes across three sources. The default 30-second tolerance retained all of them. A one-hour test window set aside one fix. The comparison map showed both positions and reversing priority changed the preferred source. Also checked trip selection and Esc cancellation in the modal preview. The wider window was a test of the controls. The data did not provide a dense overlapping trip for validating the matching policy.

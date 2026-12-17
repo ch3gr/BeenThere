@@ -9,7 +9,7 @@ Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location
 - Choose **Solo** on a source to see its track up close. **Show all** restores every source. The date interval stays in effect until **Reset**.
 - Drag to pan, scroll over a point to zoom, or use **+**, **−** and **Fit visible**. Small-scale count markers use colored arcs to show which sources are present. Zoom in for individual points.
 - Click a point or count marker. Use **‹** and **›** in the bottom panel to inspect nearby or stationary observations. Time is UTC. Accuracy is the reported radius in meters. Red rings flag simultaneous conflicting positions.
-- **From** and **Until** include both endpoints at millisecond precision. **Export CSV** writes the complete selected interval and checked sources to a new file, including all pages. Use a new filename to avoid overwriting originals.
+- **From** and **Until** include both endpoints at millisecond precision. **Export…** writes the complete selected interval and checked sources to a new file, including all pages. Choose **Track CSV** for the original columns.
 - **Track lines** toggles connections. **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
 
 ## Explore the timeline
@@ -53,11 +53,35 @@ Choose sources and a UTC interval on the main map, then click **Consolidate**. T
 1. Put the most trusted source first by dragging or using the arrows. The initial order follows import order. The app remembers the last successfully previewed order locally for each set of source files.
 2. Set **Match within** and click **Build preview**. Each lower-priority fix is set aside if a retained higher-priority fix is within the time window in either direction. The default is 30 seconds. Set it to zero for exact timestamps. Distance is reported for review and does not determine the winner. Repeated identical fixes in one source count separately as repeats.
 3. Choose **Overlaps** in the table to inspect the nearest preferred fix and the alternative. Review large separations before exporting. A wide time window can hide genuine movement. Select an activity to focus its route, **Full preview** to zoom out or **View original interval** to return to the original observations on the main map.
-4. Choose **Track**, **Activities** or **Overlaps** under **Export preview**. Give the CSV a new filename. Each export covers the full preview interval across all table pages. Press **Esc** to stop a build or export.
+4. Choose **Track**, **Activities** or **Overlaps** under **Export preview**. Tracks support all formats below. Activity and overlap reports use CSV. Each export covers the full preview interval across all table pages. Press **Esc** to stop a build or export.
 
 The default stop requires at least three fixes within 100 m of the first over at least 10 minutes. A **Cluster** stays within the radius with too little evidence for a stop. A **Point** is isolated. Trips share endpoints with adjoining stops. These are estimates based on recorded positions. GPS noise can inflate path lengths and sparse recording can miss stops. The default maximum gap is 30 minutes, capped by the database drawing limit. Source, device and track changes, conflicts, fully excluded timestamps and longitude jumps over 180° also break the path.
 
 Track CSVs default to **Original fixes**. Set **Sample every** to a positive number of seconds to export regular samples. Each continuous run starts at its first fix and retains its last fix even between ticks. Intermediate off-grid fixes are omitted. Gaps over **Max interpolation** (default 300 seconds) start a new run. Estimates use linear interpolation between adjacent fixes within a segment and include both observation IDs. The `sample_kind` column distinguishes `observed` from `interpolated`. The app shows the expected row count before writing. Activity detection always uses recorded fixes.
+
+## Export tracks for other tools
+
+Use **Export…** on the main map for recorded positions with the current source, date and accuracy filters. For priority rules or resampling, use **Consolidate → Track → Export…**. Select a format and choose a new filename. The app writes locally and refuses to replace an existing file.
+
+| Format | Use | Contents |
+| --- | --- | --- |
+| Track CSV | Analysis and provenance | Original v1 columns. Consolidated tracks add sample kind and interpolation references. |
+| Timed XYZ CSV | Animated routes in Houdini, TouchDesigner or Python | Scene coordinates, timing, WGS84 positions, source and observation IDs, accuracy, sample kind, interpolation references and segment IDs. |
+| Wavefront OBJ | Static curves | One open polyline per continuous segment. Single fixes use point primitives. Group names include segment and source IDs. A comment before each estimated vertex gives its time and bracketing IDs. Some importers skip isolated points or comments. |
+| GeoJSON | Geographic tools | A FeatureCollection with longitude, latitude lines and isolated points. Each feature has a segment ID, source ID and zero-based part number. Times, altitudes, accuracy, conflicts, sample kinds and observation IDs are arrays in coordinate order. Long paths split every 4,096 fixes. Each subsequent part includes the previous endpoint for continuity. |
+
+For animation, map `x`, `y`, `z` to position, group rows by `segment_id` and preserve file order. Drive playback with `elapsed_s` for the whole interval including gaps or `segment_s` for each curve starting at zero. For example, multiply seconds by 24 for frames at 24 fps. Never draw across different segment IDs. A resampled track may have a shorter last step.
+
+- **Local plane** places the first fix at X = Z = 0. Positive X is east, Y is altitude and positive Z is south. The flat approximation scales longitude by the cosine of the first latitude. Use it for a local trip. Changing the first point changes the origin.
+- **Globe** puts the Earth’s center at zero. Positive Y points north, positive Z toward Greenwich on the equator and positive X toward 90° east. Choose kilometres for world views. Both layouts use a spherical radius of 6,371 km. Geometry uses zero height for missing altitude. Missing measurements remain empty in CSV and null in GeoJSON.
+- XYZ and OBJ use metres or kilometres per scene unit. The original `altitude_m` and `accuracy_m` stay in metres. The files are private location data even when they omit source names.
+
+For a scriptable equivalent of the main map export, run from the project root. Supply ISO timestamps with a timezone and an unused output path. Repeat `--source ID` to select specific sources and use `--accuracy 100` to filter by reported radius. The database opens read-only and the example runs without Qt.
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.export_track .\data\history.sqlite .\data\route.csv 2026-12-01T00:00:00Z 2026-12-16T23:59:59.999Z --format xyz
+.\.venv\Scripts\python.exe -m examples.export_track .\data\history.sqlite .\data\globe.obj 2026-12-01T00:00:00Z 2026-12-16T23:59:59.999Z --format obj --layout globe --km
+```
 
 ## Set up and run in PowerShell
 
@@ -98,13 +122,13 @@ For CSV import and replacement, the searchable timezone menu preselects the comp
 
 Press **Esc** in the app or use **Cancel · Esc** in the status bar during an import, export, database edit or view query. The status shows the file being checked, record counts during large imports and track rebuilding. Cancellation rolls back the entire pending batch. Wait for the cancellation message before retrying. Cleanup of a large transaction may take time. A write that has entered its final commit can no longer be cancelled.
 
-Esc also pauses playback, closes a report and cancels its query, or stops pending street tile requests by switching back to offline mode. If you cancel a map query, choose **Reload view** or change the filters. Cancelled exports remove the incomplete new CSV. The shortcut acts within this running version of the app.
+Esc also pauses playback, closes a report and cancels its query, or stops pending street tile requests by switching back to offline mode. If you cancel a map query, choose **Reload view** or change the filters. Cancelled exports remove the incomplete new file. The shortcut acts within this running version of the app.
 
 By default the map uses a coordinate grid and bundled [Natural Earth](https://www.naturalearthdata.com/) land and populated places. These are generalized shapes and labels for orientation. The [public domain](https://www.naturalearthdata.com/about/terms-of-use/) assets under `desktop/assets` are gzipped polygon rings and city records derived from the [1:50m GeoJSON files](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson). Street detail requires selecting **Street map** and confirming the prompt.
 
 Online tiles are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Requests reveal the viewed area and IP address to the provider. The app requests visible tiles on demand and uses a local Qt HTTP disk cache under the application cache directory. See the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/). There is no bulk download, remote script, observation upload, telemetry or reverse geocoding.
 
-The SQLite file and CSV exports are unencrypted. Store them privately. The database is self-contained after import. Back it up with the app closed. The original inputs are only read. Keep private files and settings in the ignored `data\` directory or outside the repository.
+The SQLite file and exports are unencrypted. Store them privately. The database is self-contained after import. Back it up with the app closed. The original inputs are only read. Keep private files and settings in the ignored `data\` directory or outside the repository.
 
 ### Opening after an interruption
 

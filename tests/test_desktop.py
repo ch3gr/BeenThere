@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QApplication
 
 from desktop.window import Window, utc
 from desktop.consolidate import ConsolidateDialog
+from desktop.export import ExportDialog
+from location_history.exports import Options
 from desktop.review import ReviewDialog, SourceDialog
 from desktop.timezone import ZoneDialog, system_zone
 from zoneinfo import available_timezones
@@ -144,6 +146,31 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(len(w.map.scene.x), 5)
             self.assertEqual(sum(b.count for b in w.timeline.buckets), 5)
 
+    def test_map_export_formats_and_scope(self):
+        w = self.window
+        w.checks[2].setChecked(False)
+        w.accuracy.setValue(6)
+        self.settle()
+        dialog = ExportDialog(w, *w.filters()[1:3], "Map selection")
+        dialog.show()
+        self.assertFalse(dialog.geometry_options.isVisible())
+        dialog.format.setCurrentIndex(dialog.format.findData("obj"))
+        self.assertTrue(dialog.geometry_options.isVisible())
+        dialog.layout_mode.setCurrentIndex(1)
+        dialog.units.setCurrentIndex(1)
+        path = w.path.parent / "scene"
+        with patch("desktop.export.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+            dialog.choose()
+        self.assertEqual(dialog.output, str(path) + ".obj")
+        self.assertEqual(dialog.options(), Options("obj", "globe", 1000))
+        with patch("desktop.window.choose_track", return_value=(dialog.output, dialog.options())):
+            w.export_data()
+            self.settle()
+        lines = Path(dialog.output).read_text().splitlines()
+        self.assertEqual(sum(line.startswith("v ") for line in lines), 2)
+        self.assertIn("l 1 2", lines)
+        self.assertIn("2 points", w.message.text())
+
     def test_consolidation_preview_and_export(self):
         w = self.window
         before = store.summary(w.path)
@@ -166,11 +193,11 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(len(dialog.map.rows), 3)
         dialog.step.setValue(30)
         output = w.path.parent / "preview.csv"
-        with patch("desktop.consolidate.QFileDialog.getSaveFileName", return_value=(str(output), "")), \
+        with patch("desktop.consolidate.choose_track", return_value=(str(output), Options("xyz"))), \
                 patch("desktop.consolidate.confirm", return_value=True) as ask:
             dialog.choose_output()
             self.settle()
-            self.assertIn("10 rows", ask.call_args.args[2])
+            self.assertIn("10 points", ask.call_args.args[2])
         data = output.read_text(encoding="utf-8")
         self.assertEqual(len(data.splitlines()), 11)
         self.assertIn("interpolated", data)

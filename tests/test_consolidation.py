@@ -132,7 +132,7 @@ class ConsolidationTests(unittest.TestCase):
                 resample.export(result, dest)
         dest = self.root / "incomplete.csv"
         op = Operation()
-        with patch.object(resample, "finish", side_effect=Cancelled), op.active():
+        with patch.object(resample.exports, "finish", side_effect=Cancelled), op.active():
             with self.assertRaises(Cancelled):
                 resample.export(result, dest)
         self.assertFalse(dest.exists())

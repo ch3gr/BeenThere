@@ -5,16 +5,18 @@ import json
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget,
                                QListWidgetItem, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from location_history.consolidation import Rules, consolidate
+from location_history.exports import Options
 from location_history.index import HistoryIndex
 from location_history.operation import Cancelled, checkpoint
 from location_history.resample import export, output_count
 from .basemap import project
+from .export import choose_track, destination
 from .map import Map, color
 from .overview import DETAIL_LIMIT, Projection, Scene
 from .review import confirm
@@ -140,7 +142,7 @@ class ConsolidateDialog(QDialog):
         self.step.setSpecialValueText("Original fixes")
         self.bridge = number(1, 86400, 300, " s")
         self.bridge.setToolTip("Never interpolate across a longer interval or a segment boundary.")
-        form.addRow("CSV content", self.kind)
+        form.addRow("Content", self.kind)
         form.addRow("Sample every", self.step)
         form.addRow("Max interpolation", self.bridge)
         self.kind.currentIndexChanged.connect(self.export_mode)
@@ -148,7 +150,7 @@ class ConsolidateDialog(QDialog):
         self.hint = text("", "meta")
         self.hint.setWordWrap(True)
         form.addRow(self.hint)
-        form.addRow(action("Export CSV…", self.choose_output))
+        form.addRow(action("Export…", self.choose_output))
         self.export_mode()
         layout.addWidget(self.output)
 
@@ -412,25 +414,31 @@ class ConsolidateDialog(QDialog):
         track = self.kind.currentText() == "Track"
         self.step.setEnabled(track)
         self.bridge.setEnabled(track and self.step.value() > 0)
-        self.hint.setText("Estimated positions are labeled. Endpoints are retained."
-                          if track and self.step.value() else "Exports use the full preview interval.")
+        if track:
+            self.hint.setText("Estimated positions are labeled. Endpoints are retained."
+                              if self.step.value() else "Track CSV, timed XYZ, OBJ or GeoJSON.")
+        else:
+            self.hint.setText("CSV report for the full preview interval.")
 
     def choose_output(self):
-        name, _ = QFileDialog.getSaveFileName(self, "Export consolidated data to a new file", "", "CSV (*.csv)")
+        kind, step, bridge = self.kind.currentText(), self.step.value(), self.bridge.value()
+        if kind == "Track":
+            sampling = f"Every {step} s" if step else "Original fixes"
+            name, options = choose_track(self, self.start, self.end, f"Consolidated track  ·  {sampling}")
+        else:
+            name, options = destination(self, "csv"), Options()
         if not name:
             return
-        if not name.lower().endswith(".csv"):
-            name += ".csv"
-        kind, step, bridge = self.kind.currentText(), self.step.value(), self.bridge.value()
 
         def write_csv(count=None):
             if count is not None and not confirm(
-                    self, "Resampled track", f"Export {count:,} rows including labeled estimates? "
+                    self, "Resampled track", f"Export {count:,} points including labeled estimates? "
                     "This leaves the original track unchanged."):
                 self.message.setText("Export cancelled.")
                 return
-            self.work(partial(export, self.result, name, kind, step, bridge),
-                      lambda n: self.message.setText(f"Exported {n:,} rows to {name}"), "Exporting…")
+            unit = "points" if kind == "Track" else "rows"
+            self.work(partial(export, self.result, name, kind, step, bridge, options),
+                      lambda n: self.message.setText(f"Exported {n:,} {unit} to {name}"), "Exporting…")
 
         if kind == "Track" and step:
             self.work(partial(output_count, self.result.selection, step, bridge), write_csv, "Counting rows…")

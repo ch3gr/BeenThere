@@ -1,10 +1,9 @@
 """Streaming exports from an immutable consolidation result."""
-import csv
-from pathlib import Path
 
 import numpy as np
 
-from .operation import checkpoint, finish
+from . import exports
+from .operation import checkpoint
 from .store import COLUMNS
 
 TRACK_FIELDS = (*COLUMNS, "sample_kind", "left_observation_id", "right_observation_id")
@@ -103,7 +102,9 @@ def decision_rows(result):
                    separation_m=round(meters, 2))
 
 
-def export(result, destination, kind="Track", interval_s=0, bridge_s=300):
+def export(result, destination, kind="Track", interval_s=0, bridge_s=300, options=exports.Options()):
+    if kind != "Track" and options.format != "csv":
+        raise ValueError("Activity and overlap reports require CSV.")
     if kind == "Activities":
         fields, rows = ACTIVITY_FIELDS, activity_rows(result)
     elif kind == "Overlaps":
@@ -112,19 +113,4 @@ def export(result, destination, kind="Track", interval_s=0, bridge_s=300):
         fields, rows = TRACK_FIELDS, track_rows(result.selection, interval_s, bridge_s)
     else:
         raise ValueError("Unknown export type.")
-    path = Path(destination)
-    stream = path.open("x", encoding="utf-8", newline="")
-    count = 0
-    try:
-        with stream:
-            writer = csv.DictWriter(stream, fieldnames=fields)
-            writer.writeheader()
-            for row in rows:
-                checkpoint(f"Exporting {kind} · {count:,} rows" if count % 25000 == 0 else None)
-                writer.writerow(row)
-                count += 1
-        finish()
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
-    return count
+    return exports.write(destination, rows, fields, options)
