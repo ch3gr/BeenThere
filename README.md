@@ -17,9 +17,26 @@ Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location
 The **Coverage** strip under the map shows the entire UTC interval for the checked sources, including points beyond the current map page. The total counts distinct time-position pairs. Each bar covers one of up to 100 equal intervals. Its height uses a logarithmic scale so sparse periods stay visible. A source color means one representative source contributed the points. Navy indicates a mix. Hover for the count and exact first and last times.
 
 - Click a bar to fit its observations, drag horizontally in either direction to select an interval, or scroll over the timeline to zoom. The date fields, map and CSV export follow the selection.
-- **‹ Day** and **Day ›** skip empty UTC days and wrap around. From the full history, **Day ›** starts at the earliest recorded day. From a single day, it advances to the next recorded one.
+- Select **Day**, **Month** or **Year** between the arrows. The arrows skip empty UTC periods and wrap around. From the full history, the right arrow opens the earliest recorded period.
 - **Back** revisits earlier timeline selections. **All time** or a right-click on the strip restores the database date range. **Show all** restores hidden sources.
 - Click a map point to mark its timestamp with a vertical line on the timeline.
+
+## Playback and saved views
+
+**Play** advances at 1, 2, 5, 10 or 20 recorded points per second. It skips waiting through gaps and never invents intermediate positions. The turquoise marker follows the active observation and its segment is highlighted. The map pans if the point moves out of view. Select **Solo** or a timeline bar to see a journey up close.
+
+- Drag the playback slider to scrub by observation, or hold **Shift** and drag across the coverage strip to seek the nearest recorded timestamp on this page. The arrows flanking the slider step by one observation. Playback and stepping cross page boundaries automatically.
+- When you close the app it remembers window geometry, line visibility, calendar unit and speed. For the last database with the same sources and timezones, it also restores the map center, zoom, source selection, UTC range, page and accuracy limit. The launcher prefers DISPLAY3. Street tiles always require opt-in.
+- These private settings, including the viewed location and database path, are stored in the ignored `.local/preferences.ini`. Close the app and remove that file to reset preferences.
+
+## Manage and review data
+
+- Choose **Details** beside a source for the full import range, fingerprint, importer version, device and track counts, accuracy, warnings and rejected records. New imports store rejected fields, reason and input record number. Legacy imports only have aggregate warnings. Record numbers count parsed candidates from one, skipping headers, blanks and recognized footers.
+- **Remove** deletes that source's database records after confirmation. **Replace** accepts a corrected export or a new interpretation of the same CSV. A failed replacement rolls back the transaction. A successful replacement is a new import and may change which source represents an exact match. Keep a database backup before removing or replacing a source. The input files are never modified.
+- **Max accuracy** hides observations whose reported radius exceeds the meter limit. Unknown accuracy remains eligible. **Clear** restores all radii. This filter affects the map, playback, timeline, period navigation, issue queries and CSV export. It leaves the public SQLite view unchanged.
+- Select a point and choose **Exclude** to hide that time and position across all exact matches, including from the public track. **Review → Excluded** restores it. Excluding a point retains the imported observations. Removing its last source also removes its exclusion unless a replacement still contains the exact match.
+- **Review → Jumps** estimates great-circle speed between consecutive fixes within one segment. Adjust the default 250 km/h threshold to suit the journey. Flags are suggestions and do not alter the track. **Conflicts** shows distinct positions recorded at the same millisecond. Both reports respect the current filters.
+- **Overlaps** compares source date spans across the database. A shared interval alone does not establish that both devices recorded the same trip. **Show on map** selects the two sources and the common time range, clearing the accuracy limit. **Excluded** is also database-wide so hidden points remain recoverable.
 
 ## Set up and run in PowerShell
 
@@ -77,11 +94,11 @@ python .\examples\query.py .\data\history.sqlite 2015-01-01T00:00:00Z 2027-01-01
 | `conflict` | 1 for different positions at the same instant, otherwise 0 |
 | `device`, `provider` | Optional device tag and provider from the representative observation |
 
-The view collapses exact time, latitude and longitude matches. Raw metadata remains in the internal tables. Track segments break at source, device and native track changes, long gaps, longitude jumps over 180° and both sides of a conflict. No averaging, interpolation or quality filtering occurs. The filtered map and export derive representatives from the checked sources. The public view covers the entire database.
+The view collapses exact time, latitude and longitude matches. Raw metadata remains in the internal tables. Track segments break at source, device and native track changes, long gaps, longitude jumps over 180°, fully excluded timestamps and both sides of a conflict. No averaging or interpolation occurs. The filtered map and export choose representatives after applying the checked sources and accuracy limit. The public view includes every source and honors persistent manual exclusions. The extra internal rejection and exclusion tables are created transactionally on import or management edits. Existing v1 databases open without migration.
 
 ## Implementation and limits
 
-- `location_history/` contains the Qt-independent importers, SQLite access, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
+- `location_history/` contains the Qt-independent importers, SQLite access, source management, quality reports, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, playback, review dialogs, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
 - JSON and CSV stream. KML holds one track's elements at a time. The map receives up to 20,000 chronological points per page. **Fit visible** fits the displayed page. Full-resolution export streams every matching row.
 - Segment rebuilding scans the history after imports and gap changes. Source-filtered queries can scan earlier observations. Multi-million-row performance has yet to be measured. The display uses Web Mercator with latitude clipped near ±85.05°. Very close points can overlap. Use inspection to step through them.
 - [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run so far. Later work includes real overlap resolution, source priorities and additional adapters.

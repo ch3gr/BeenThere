@@ -12,12 +12,17 @@ QLabel#meta { color: #536978; }
 QLabel#warning { color: #965000; }
 QLabel#status { background: #203d50; color: #e6f4fb; padding: 6px 16px; }
 QLabel#credit { background: rgba(255,255,255,225); padding: 3px 7px; font-size: 9pt; }
-QPushButton, QDateTimeEdit, QSpinBox {
+QPushButton, QDateTimeEdit, QSpinBox, QComboBox {
     border: 1px solid #becfd9; background: white; border-radius: 5px;
     padding: 6px 11px; font-weight: 600;
 }
 QDateTimeEdit { min-width: 216px; font-weight: 400; }
 QSpinBox { font-weight: 400; }
+QComboBox { padding: 5px 8px; }
+QSlider::groove:horizontal { height: 5px; background: #d7e4eb; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #0c8b80; border-radius: 2px; }
+QSlider::handle:horizontal { width: 15px; margin: -5px 0; border-radius: 7px; background: #1466a1; }
+QTableWidget { background: white; gridline-color: #dfebf1; selection-background-color: #175f93; selection-color: white; }
 QPushButton:hover { background: #eaf3ff; border-color: #86adcc; }
 QPushButton:pressed { background: #cfdfed; }
 QPushButton#primary { background: #42dbc0; color: #0c303e; border-color: #42dbc0; }

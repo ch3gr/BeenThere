@@ -2,17 +2,19 @@ from functools import partial
 from pathlib import Path
 import json
 
-from PySide6.QtCore import (QDateTime, QObject, QRunnable, Qt, QThreadPool, QTimer, QTimeZone,
+from PySide6.QtCore import (QDateTime, QObject, QPointF, QRunnable, Qt, QThreadPool, QTimer, QTimeZone,
                             Signal, Slot)
-from PySide6.QtWidgets import (QCheckBox, QDateTimeEdit, QFileDialog, QFrame,
-                               QHBoxLayout, QInputDialog, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFrame,
+                               QHBoxLayout, QLabel, QMainWindow,
                                QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from location_history import store
+from location_history import management, store
 from location_history.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
 from .map import Map, color
+from .playback import Playback
+from .review import ReviewDialog, SourceDialog, confirm, csv_zone
 from .timeline import Timeline
 
 
@@ -24,9 +26,12 @@ def stamp(t):
     return utc(t).toString("yyyy-MM-dd HH:mm:ss.zzz")
 
 
-def load_page(path, start, end, ids, index):
-    rows, more = store.page(path, start, end, ids, index)
-    return prepare(rows), more, coverage(path, start, end, ids)
+def load_page(path, start, end, ids, index, accuracy):
+    rows, more = store.page(path, start, end, ids, index, accuracy)
+    buckets = coverage(path, start, end, ids, accuracy)
+    for i, row in enumerate(rows):
+        row["page_index"] = i
+    return prepare(rows), more, buckets
 
 
 def button(text, callback, name=""):
@@ -68,8 +73,10 @@ class Task(QRunnable):
 
 
 class Window(QMainWindow):
-    def __init__(self):
+    def __init__(self, settings=None):
         super().__init__()
+        self.settings = settings
+        self.restore_view = None
         self.setWindowTitle("Location History")
         self.resize(1300, 880)
         self.path = None
@@ -96,9 +103,10 @@ class Window(QMainWindow):
         top.addWidget(self.filename, 1)
         self.new = button("New", lambda: self.choose(True))
         self.open = button("Open", lambda: self.choose(False))
+        self.review = button("Review", lambda: self.dialog(ReviewDialog))
         self.export = button("Export CSV", self.export_data)
         self.add = button("+  Import", self.import_data, "primary")
-        for control in (self.new, self.open, self.export, self.add):
+        for control in (self.new, self.open, self.review, self.export, self.add):
             top.addWidget(control)
         root.addWidget(header)
         body = line(None, 0)
@@ -128,11 +136,20 @@ class Window(QMainWindow):
         self.map = Map()
         right.addWidget(self.map, 1)
         self.build_timeline(right)
+        self.playback = Playback()
+        self.timeline.scrubbed.connect(self.playback.scrub_time)
+        self.playback.seek.connect(self.play_point)
+        self.playback.turn_page.connect(self.play_page)
+        right.addWidget(self.playback)
         self.build_inspector(right)
         self.map.inspected.connect(self.inspect)
         self.message = label("Open a database or create one to import KML, JSON and App Usage CSV.", "status")
         self.message.setWordWrap(True)
         root.addWidget(self.message)
+        if settings is not None:
+            self.lines.setChecked(settings.value("lines", True, type=bool))
+            self.playback.speed.setCurrentIndex(settings.value("rate", 1, type=int))
+            self.period.setCurrentText(settings.value("period", "Day"))
         self.enable_controls()
         self.run(load_world, self.show_world)
 
@@ -167,6 +184,17 @@ class Window(QMainWindow):
             edit.dateTimeChanged.connect(self.changed)
             row.addWidget(edit)
             stack.addLayout(row)
+        quality = line(None)
+        quality.addWidget(label("Max accuracy"), 1)
+        self.accuracy = QSpinBox(minimum=0, maximum=1000000)
+        self.accuracy.setSpecialValueText("Any")
+        self.accuracy.setSuffix(" m")
+        self.accuracy.setKeyboardTracking(False)
+        self.accuracy.setToolTip("Hide larger reported radii. Unknown accuracy stays visible.")
+        self.accuracy.valueChanged.connect(self.changed)
+        quality.addWidget(self.accuracy)
+        quality.addWidget(button("Clear", lambda: self.accuracy.setValue(0), "link"))
+        stack.addLayout(quality)
         gap = line(None)
         gap.addWidget(label("Max gap"), 1)
         self.gap = QSpinBox(minimum=1, maximum=1440)
@@ -184,10 +212,14 @@ class Window(QMainWindow):
         self.undo = button("Back", self.previous_range, "link")
         self.undo.setToolTip("Return to the previous timeline interval")
         bar.addWidget(self.undo)
-        for caption, direction in [("‹ Day", -1), ("Day ›", 1)]:
+        self.period = QComboBox()
+        self.period.addItems(["Day", "Month", "Year"])
+        for caption, direction in [("‹", -1), ("›", 1)]:
             day = button(caption, partial(self.browse_day, direction))
-            day.setToolTip("Skip to a recorded UTC day, wrapping at the ends")
+            day.setToolTip("Skip to a recorded UTC period, wrapping at the ends")
             bar.addWidget(day)
+            if direction < 0:
+                bar.addWidget(self.period)
         bar.addWidget(button("All time", self.reset_range))
         right.addWidget(self.navigation)
         self.timeline = Timeline()
@@ -218,7 +250,8 @@ class Window(QMainWindow):
     def browse_day(self, direction):
         args = self.filters()
         if args[3]:
-            self.run(partial(adjacent_day, *args, direction),
+            self.run(partial(adjacent_day, *args, direction, self.period.currentText(),
+                             self.accuracy.value()),
                      lambda result: self.select_range(*result) if result else None,
                      generation=self.generation)
 
@@ -234,11 +267,14 @@ class Window(QMainWindow):
         self.position = label()
         for control in (self.prev, self.position, self.next):
             layout.addWidget(control)
+        self.omit = button("Exclude…", self.exclude_selected)
+        layout.addWidget(self.omit)
         self.inspect([])
         right.addWidget(drawer)
 
     def run(self, work, callback, *, generation=None, lock=False):
         if lock:
+            self.playback.stop()
             self.busy = True
             self.generation += 1
             self.debounce.stop()
@@ -267,6 +303,9 @@ class Window(QMainWindow):
         self.new.setEnabled(not self.busy)
         self.open.setEnabled(not self.busy)
         self.add.setEnabled(bool(self.path) and not self.busy)
+        self.review.setEnabled(bool(self.sources) and not self.busy)
+        self.omit.setEnabled(not self.busy)
+        self.playback.setEnabled(not self.busy)
         self.sidebar.setEnabled(bool(self.sources) and not self.busy)
         self.navigation.setVisible(bool(self.sources))
         self.timeline.setVisible(bool(self.sources))
@@ -297,13 +336,16 @@ class Window(QMainWindow):
             return store.summary(path)
 
         self.message.setText("Opening database…")
-        self.run(work, partial(self.populate, path), lock=True)
+        self.run(work, partial(self.populate, path, restore=not create), lock=True)
 
-    def populate(self, path, result):
+    def populate(self, path, result, restore=False):
         self.path = path
         self.filename.setText(self.filename.fontMetrics().elidedText(path.name, Qt.ElideMiddle, 220))
         self.filename.setToolTip(str(path))
         self.sources, gap = result
+        saved = self.saved_view() if restore else None
+        self.restore_view = saved
+        self.accuracy.setValue(saved["accuracy"] if saved else 0)
         self.gap.setValue(gap)
         panel = QWidget(objectName="panel")
         cards = QVBoxLayout(panel)
@@ -320,14 +362,15 @@ class Window(QMainWindow):
             row = line(None, 3)
             check = QCheckBox()
             check.setAccessibleName(s["name"])
-            check.setChecked(True)
+            check.setChecked(not saved or sid in saved["ids"])
             check.toggled.connect(self.changed)
             self.checks[sid] = check
             row.addWidget(check)
             title = label(s["name"], "source")
             title.setToolTip(s["name"])
-            title.setText(title.fontMetrics().elidedText(s["name"], Qt.ElideMiddle, 180))
+            title.setText(title.fontMetrics().elidedText(s["name"], Qt.ElideMiddle, 145))
             row.addWidget(title, 1)
+            row.addWidget(button("Details", partial(self.dialog, SourceDialog, s), "link"))
             row.addWidget(button("Solo", partial(self.focus_source, sid), "link"))
             fields.addLayout(row)
             first, last = stamp(s["first_ms"]), stamp(s["last_ms"])
@@ -345,7 +388,14 @@ class Window(QMainWindow):
         cards.addStretch()
         self.scroll.setWidget(panel)
         self.enable_controls()
-        self.reset_range()
+        if saved:
+            self.ranges.clear()
+            self.undo.setEnabled(False)
+            self.start.setDateTime(utc(saved["start"]))
+            self.end.setDateTime(utc(saved["end"]))
+            self.refresh(saved["page"])
+        else:
+            self.reset_range()
 
     def reset_range(self):
         self.ranges.clear()
@@ -367,13 +417,19 @@ class Window(QMainWindow):
 
     def changed(self):
         self.generation += 1
+        self.playback.stop()
+        self.playback.setEnabled(False)
+        self.omit.setEnabled(False)
         self.timeline.set_interval(*self.filters()[1:3])
         self.total.setText("Coverage  ·  UTC")
         self.export.setEnabled(False)
         self.debounce.start()
 
-    def refresh(self, index=0):
+    def refresh(self, index=0, *, playback=None, focus=None):
         self.debounce.stop()
+        self.playback.stop()
+        self.playback.setEnabled(False)
+        self.omit.setEnabled(False)
         self.generation += 1
         args = self.filters()
         self.index = max(0, index)
@@ -384,22 +440,43 @@ class Window(QMainWindow):
             self.display(([], False, []))
             self.message.setText("The start must be at or before the end.")
             return
-        self.run(partial(load_page, *args, self.index), self.display, generation=self.generation)
+        self.run(partial(load_page, *args, self.index, self.accuracy.value()),
+                 partial(self.display, playback=playback, focus=focus), generation=self.generation)
 
-    def display(self, result):
+    def display(self, result, playback=None, focus=None):
         rows, more, buckets = result
+        if not rows and self.index and buckets:
+            self.refresh()
+            return
         self.timeline.populate(buckets)
         self.total.setText(f"Coverage  ·  {sum(b.count for b in buckets):,} points  ·  UTC")
         self.export.setEnabled(bool(self.sources) and not self.busy)
         self.back.setVisible(self.index > 0)
         self.forward.setVisible(more)
-        self.map.set_rows(rows)
+        self.playback.load(rows, self.index, more)
+        self.playback.setEnabled(True)
+        self.omit.setEnabled(True)
+        self.map.set_rows(rows, fit=self.restore_view is None)
+        if self.restore_view:
+            self.map.zoom = self.restore_view["zoom"]
+            self.map.move_center(QPointF(*self.restore_view["center"]))
+            self.restore_view = None
+        if playback and rows:
+            step, playing = playback
+            self.playback.scrub(len(rows) - 1 if step < 0 and not playing else 0)
+            if playing:
+                self.playback.start()
+        elif focus:
+            for row in rows:
+                if all(row[k] == focus[k] for k in management.POINT_KEY):
+                    self.inspect([row])
+                    break
         page = f"  ·  Page {self.index + 1}" if self.index or more else ""
         self.count.setText(f"{len(rows):,} points{page}")
         segments = len({r["segment_id"] for r in rows})
         conflicts = sum(row["conflict"] for row in rows)
         self.message.setText(f"{segments:,} segments  ·  {conflicts:,} conflicting points  ·  "
-                             "Click a timeline bar, drag a range or scroll to zoom. Right-click to reset."
+                             "Shift-drag to scrub this page. Drag a range or scroll to zoom. Right-click to reset."
                              if self.sources else "Ready to import KML, Google JSON or App Usage CSV.")
 
     def import_data(self):
@@ -407,14 +484,9 @@ class Window(QMainWindow):
                                                "Location exports (*.kml *.json *.csv)")
         if not names:
             return
-        zone = None
-        if any(Path(name).suffix.lower() == ".csv" for name in names):
-            zone, ok = QInputDialog.getText(self, "App Usage timezone",
-                "Timezone for the selected CSV files (e.g. Europe/Athens or +02:00)\n"
-                "Ambiguous or nonexistent times will be rejected and reported.")
-            if not ok:
-                return
-            zone = zone.strip()
+        zone, ok = csv_zone(self, names)
+        if not ok:
+            return
         path = self.path
 
         def work():
@@ -445,8 +517,56 @@ class Window(QMainWindow):
             if not Path(output).suffix:
                 output += ".csv"
             self.message.setText("Exporting…")
-            self.run(partial(store.export_csv, path, output, start, end, ids),
+            self.run(partial(store.export_csv, path, output, start, end, ids, self.accuracy.value()),
                      lambda n: self.message.setText(f"Exported {n:,} points to {output}"), lock=True)
+
+    def dialog(self, cls, *args):
+        self.playback.stop()
+        dialog = cls(self, *args)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def edit_source(self, source, replacement, zone):
+        path = self.path
+
+        def work():
+            management.edit_source(path, source, replacement, zone)
+            return store.summary(path)
+
+        self.message.setText("Updating source and rebuilding segments…")
+        self.run(work, partial(self.populate, path), lock=True)
+
+    def exclude_selected(self):
+        self.playback.stop()
+        row = self.map.selected
+        if row and confirm(self, "Exclude from track",
+                           f"Exclude the position at {stamp(row['timestamp_ms'])} UTC and its "
+                           "exact matches from the track and exports?\n\n"
+                           "Original observations are retained. Restore it in Review → Excluded."):
+            self.exclude(row, True)
+
+    def exclude(self, row, excluded):
+        self.message.setText("Updating exclusions…")
+        self.run(partial(management.set_excluded, self.path, row, excluded),
+                 lambda _: self.refresh(self.index), lock=True)
+
+    def show_issue(self, row):
+        if "last" in row:
+            for sid, check in self.checks.items():
+                check.setChecked(sid in (row["first_id"], row["second_id"]))
+            self.accuracy.setValue(0)
+            self.select_range(row["first"], row["last"])
+            self.refresh()
+        else:
+            end = row["timestamp_ms"]
+            self.select_range(row.get("first", end), end)
+            self.refresh(focus=row)
+
+    def play_point(self, row):
+        self.inspect([row], playback=True)
+
+    def play_page(self, step, playing):
+        self.refresh(self.index + step, playback=(step, playing))
 
     def toggle_lines(self, enabled):
         self.map.lines = enabled
@@ -461,7 +581,10 @@ class Window(QMainWindow):
             return
         self.map.set_online(enabled)
 
-    def inspect(self, hits):
+    def inspect(self, hits, playback=False):
+        if not playback:
+            self.playback.stop()
+        self.omit.setVisible(bool(hits))
         self.hits, self.hit_index = hits, 0
         self.timeline.marker = None
         self.timeline.update()
@@ -470,6 +593,7 @@ class Window(QMainWindow):
         if hits:
             self.step(0)
         else:
+            self.playback.sync(-1)
             self.detail.setText("Click a point to inspect it.\nDrag to pan  ·  Scroll to zoom")
 
     def step(self, delta):
@@ -477,20 +601,56 @@ class Window(QMainWindow):
         row = self.hits[self.hit_index]
         self.timeline.marker = row["timestamp_ms"]
         self.timeline.update()
-        self.map.selected = row
-        self.map.update()
+        self.playback.sync(row["page_index"])
+        self.map.highlight(row)
         self.position.setText(f"{self.hit_index + 1} / {len(self.hits)}")
-        names = ", ".join(s["name"] for s in self.sources if s["id"] in json.loads(row["source_ids"]))
+        contributors = set(json.loads(row["source_ids"]))
+        names = ", ".join(s["name"] for s in self.sources if s["id"] in contributors)
         accuracy = "unknown" if row["accuracy_m"] is None else f"{row['accuracy_m']:g} m"
         conflict = "  ·  Conflicting position" if row["conflict"] else ""
         self.detail.setText(f"{stamp(row['timestamp_ms'])} UTC  ·  {names}{conflict}\n"
-                            f"{row['latitude']:.7f}, {row['longitude']:.7f}  ·  Accuracy {accuracy}")
+                            f"{row['latitude']:.7f}, {row['longitude']:.7f}  ·  Accuracy {accuracy}"
+                            f"  ·  Segment {row['segment_id']}")
+
+    def saved_view(self):
+        if self.settings is None or not self.sources:
+            return None
+        try:
+            view = json.loads(self.settings.value("view", "{}"))
+            if (view.get("path") == str(self.path.resolve()) and
+                    view.get("sources") == self.source_keys() and
+                    view["start"] <= view["end"]):
+                return view
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        return None
+
+    def source_keys(self):
+        return [[s["id"], s["sha256"], s["zone"]] for s in self.sources]
+
+    def save_preferences(self):
+        if self.settings is None:
+            return
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("lines", self.lines.isChecked())
+        self.settings.setValue("period", self.period.currentText())
+        self.settings.setValue("rate", self.playback.speed.currentIndex())
+        if self.path and self.sources and self.export.isEnabled():
+            path, start, end, ids = self.filters()
+            center = self.map.center
+            view = dict(path=str(path.resolve()), sources=self.source_keys(),
+                        zoom=self.map.zoom, center=[center.x(), center.y()], ids=ids,
+                        accuracy=self.accuracy.value(), start=start, end=end, page=self.index)
+            self.settings.setValue("view", json.dumps(view))
+        self.settings.sync()
 
     def closeEvent(self, event):
         if self.busy:
             self.message.setText("Please wait for the database operation to finish before closing.")
             event.ignore()
         else:
+            self.playback.stop()
+            self.save_preferences()
             self.debounce.stop()
             self.pool.clear()
             self.pool.waitForDone()

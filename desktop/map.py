@@ -24,7 +24,7 @@ class Map(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumSize(420, 350)
+        self.setMinimumSize(420, 290)
         self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self.center = QPointF(.5, .45)
@@ -90,11 +90,20 @@ class Map(QWidget):
         self.pause.start()
         self.update()
 
-    def set_rows(self, rows):
+    def set_rows(self, rows, fit=True):
         self.rows = rows
         self.selected = None
         self.inspected.emit([])
-        self.fit()
+        if fit:
+            self.fit()
+        else:
+            self.update()
+
+    def highlight(self, row):
+        self.selected = row
+        if not self.rect().adjusted(35, 35, -35, -35).contains(self.screen(row).toPoint()):
+            self.move_center(QPointF(*row["xy"]))
+        self.update()
 
     def screen(self, row):
         return (QPointF(*row["xy"]) - self.center) * self.scale + self.middle
@@ -210,11 +219,18 @@ class Map(QWidget):
         previous = None
         visible = []
         bounds = QRectF(self.rect()).adjusted(-8, -8, 8, 8)
+        active = self.selected["segment_id"] if self.selected else None
         for row in self.rows:
             pos = self.screen(row)
             ink = QColor(color(row["source_id"]))
+            chosen = row["segment_id"] == active
+            if active is not None and not chosen:
+                ink.setAlpha(100)
             if self.lines and previous and previous[0] == row["segment_id"]:
-                p.setPen(QPen(ink, 2.2))
+                if chosen:
+                    p.setPen(QPen(QColor("#ffffff"), 7))
+                    p.drawLine(previous[1], pos)
+                p.setPen(QPen(ink, 4.5 if chosen else 2.2))
                 p.drawLine(previous[1], pos)
             previous = row["segment_id"], pos
             if bounds.contains(pos):
@@ -247,10 +263,14 @@ class Map(QWidget):
                 p.drawArc(box, round(i * arc), round(arc))
             p.setPen(QColor("#163548"))
             p.drawText(box, Qt.AlignCenter, str(len(group)) if len(group) < 1000 else "1k+")
-        if self.selected and self.badges:
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor("#102f45"), 2))
-            p.drawEllipse(self.screen(self.selected), 21, 21)
+        if self.selected:
+            pos = self.screen(self.selected)
+            p.setBrush(QColor("#102f45"))
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.drawEllipse(pos, 10, 10)
+            p.setBrush(QColor("#42dbc0"))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(pos, 5, 5)
         if not self.rows:
             p.setPen(QColor("#344b5c"))
             p.drawText(self.rect(), Qt.AlignCenter, "No points in view")

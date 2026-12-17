@@ -81,17 +81,24 @@ def sample(original, lat, lon, alt=None, accuracy=None, *, instant=None, track=1
                   None if provider is None else str(provider), json.dumps(metadata, default=str))
 
 
+@dataclass(frozen=True)
+class Rejection:
+    reason: str
+    raw: str
+
+
 def checked(convert, *args):
     try:
         return convert(*args)
     except (ValueError, KeyError, TypeError, OverflowError, AttributeError) as error:
         # Keep messages bounded and avoid echoing arbitrary fields in the UI.
         reason = str(error)
-        if reason in {"missing timezone", "ambiguous local time (DST)",
+        if reason not in {"missing timezone", "ambiguous local time (DST)",
                       "nonexistent local time (DST)", "negative accuracy",
                       "coordinate out of range", "unpaired track element"}:
-            return reason
-        return "invalid or missing field"
+            reason = "invalid or missing field"
+        record = args[:2] if convert is kml_pair else args[0]
+        return Rejection(reason, json.dumps(record, ensure_ascii=False, default=str))
 
 
 def kml_pair(when, coord, track):

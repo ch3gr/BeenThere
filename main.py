@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
 from desktop.window import Window
@@ -44,12 +44,18 @@ def main():
     app.setStyle("Fusion")
     app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     app.setStyleSheet((Path(__file__).parent / "desktop/style.qss").read_text(encoding="utf-8"))
-    window = Window()
+    settings = QSettings(str(Path(__file__).resolve().parent / ".local" / "preferences.ini"),
+                         QSettings.IniFormat)
+    window = Window(settings)
     screen = next((s for s in app.screens() if args.screen and
                    args.screen.upper() in (display_name(s).upper(), s.name().upper())), app.primaryScreen())
     area = screen.availableGeometry()
     window.resize(min(area.width() - 40, window.width()), min(area.height() - 60, window.height()))
     window.move(area.center() - window.rect().center())
+    if settings.contains("geometry"):
+        window.restoreGeometry(settings.value("geometry"))
+        if args.screen and not area.contains(window.geometry().center()):
+            window.move(area.center() - window.rect().center())
     window.show()
     if args.database:
         window.open_path(args.database)

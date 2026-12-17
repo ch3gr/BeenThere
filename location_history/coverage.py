@@ -1,8 +1,9 @@
 """UTC activity summaries for a selected interval, independent of map paging."""
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 import json
 
-from .store import connect
+from .store import connect, visible_sql
 
 DAY_MS = 86_400_000
 BUCKETS = 100
@@ -17,20 +18,20 @@ class Bucket:
     source: int | None  # None when several representative sources share a bin.
 
 
-def coverage(path, start, end, ids):
+def coverage(path, start, end, ids, max_accuracy=None):
     """Return at most BUCKETS populated bins. Match the track's exact deduplication."""
     if not ids or start > end:
         return []
     with connect(path) as db:
-        if set(ids) == {s[0] for s in db.execute("SELECT id FROM sources")}:
+        if not max_accuracy and set(ids) == {s[0] for s in db.execute("SELECT id FROM sources")}:
             points = """SELECT timestamp_ms, source_id FROM track
                         WHERE timestamp_ms BETWEEN :start AND :end"""
         else:
             # Imports append whole sources in ID order, so the first selected
             # source is also the first contributor in observation order.
-            points = """SELECT timestamp_ms, min(source_id) AS source_id
-                        FROM observations
-                        WHERE timestamp_ms BETWEEN :start AND :end
+            points = f"""SELECT timestamp_ms, min(source_id) AS source_id
+                        FROM observations o
+                        WHERE {visible_sql(db, max_accuracy)} AND timestamp_ms BETWEEN :start AND :end
                         AND source_id IN (SELECT value FROM json_each(:ids))
                         GROUP BY timestamp_ms, latitude, longitude"""
         rows = db.execute(f"""
@@ -44,30 +45,41 @@ def coverage(path, start, end, ids):
         return [Bucket(*row) for row in rows]
 
 
-def adjacent_day(path, start, end, ids, direction):
-    """Skip empty UTC days, wrapping at either end of the selected sources."""
+def period_bounds(timestamp, unit):
+    if unit == "Day":
+        first = timestamp // DAY_MS * DAY_MS
+        return first, first + DAY_MS - 1
+    epoch = datetime(1970, 1, 1)
+    date = epoch + timedelta(milliseconds=timestamp)
+    if unit == "Month":
+        base = datetime(date.year, date.month, 1)
+        following = datetime(date.year + date.month // 12, date.month % 12 + 1, 1)
+    elif unit == "Year":
+        base, following = datetime(date.year, 1, 1), datetime(date.year + 1, 1, 1)
+    else:
+        raise ValueError("Unknown calendar unit")
+    return (base - epoch).days * DAY_MS, (following - epoch).days * DAY_MS - 1
+
+
+def adjacent_day(path, start, end, ids, direction, unit="Day", max_accuracy=None):
+    """Skip empty UTC periods, wrapping at either end of the selected sources."""
     if not ids:
         return None
     with connect(path) as db:
-        if direction == 1:
-            edge = (end // DAY_MS + 1) * DAY_MS
-            statement = """SELECT min(timestamp_ms) FROM observations
-                           WHERE source_id=? AND timestamp_ms>=?"""
-            choose, bound = min, "first_ms"
-        else:
-            edge = start // DAY_MS * DAY_MS
-            statement = """SELECT max(timestamp_ms) FROM observations
-                           WHERE source_id=? AND timestamp_ms<?"""
-            choose, bound = max, "last_ms"
-        # One indexed seek per source, even across multi-year gaps.
-        results = [db.execute(statement, (sid, edge)).fetchone()[0] for sid in ids]
-        stamp = choose((t for t in results if t is not None), default=None)
+        forward = direction == 1
+        edge = period_bounds(end, unit)[1] if forward else period_bounds(start, unit)[0]
+        order, op, choose = ("ASC", ">", min) if forward else ("DESC", "<", max)
+        eligible = visible_sql(db, max_accuracy)
+
+        def find(wrap):
+            bound = "" if wrap else f"AND timestamp_ms {op} ?"
+            statement = f"""SELECT timestamp_ms FROM observations o WHERE source_id=?
+                            {bound} AND {eligible} ORDER BY timestamp_ms {order} LIMIT 1"""
+            results = (db.execute(statement, (sid,) if wrap else (sid, edge)).fetchone()
+                       for sid in ids)
+            return choose((r[0] for r in results if r), default=None)
+
+        stamp = find(False)
         if stamp is None:
-            rows = db.execute(f"""SELECT {bound} FROM sources
-                                  WHERE id IN (SELECT value FROM json_each(?))""",
-                              (json.dumps(ids),))
-            stamp = choose((row[0] for row in rows), default=None)
-        if stamp is None:
-            return None
-        midnight = stamp // DAY_MS * DAY_MS
-        return midnight, midnight + DAY_MS - 1
+            stamp = find(True)
+        return None if stamp is None else period_bounds(stamp, unit)

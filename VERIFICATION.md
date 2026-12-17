@@ -1,5 +1,11 @@
 # Verification
 
+## Source management, quality and playback
+
+Verified the offline Windows window on DISPLAY3 against the existing database using read-only queries. Playback moved the selected point and highlighted the KML segment. The 1,000 m limit reduced the count from 366 to 365, retaining observations without reported accuracy. Checked source details and all four review categories. The original samples do not test overlapping histories.
+
+Synthetic databases cover replacement rollback, stale source protection, removal and reimport, rejected record details, exclusions and restoration across shared points, v1 compatibility, filtered CSV and public track behavior, jumps, overlaps and conflicts. Qt tests exercise playback, stepping across pages, scrubbing, review actions and private settings on reopen. Calendar tests include leap February, year jumps and periods hidden by accuracy. Large database performance remains unmeasured.
+
 ## Coverage timeline
 
 Verified the offline Windows UI on DISPLAY3 with the existing database. The overview showed three populated bars with 7, 325 and 34 points. Clicking the middle bar focused all 325 KML points. The next recorded day skipped to 2026, Back returned to the KML interval and All time restored 366 points. The database schema stayed at v1.

@@ -9,7 +9,7 @@ import csv
 import json
 import sqlite3
 
-from .readers import READERS, parse_zone
+from .readers import READERS, Rejection, parse_zone
 
 APP_ID = 0x4C484953
 VERSION = 1
@@ -84,6 +84,36 @@ def summary(path):
                 db.execute("SELECT gap_minutes FROM settings").fetchone()[0])
 
 
+def _extensions(db):
+    # Additive v1 metadata, created only in a write transaction. Never use
+    # executescript here, as it would commit a pending replacement early.
+    db.execute("""CREATE TABLE IF NOT EXISTS rejected_rows(
+        source_id INTEGER REFERENCES sources ON DELETE CASCADE,
+        ordinal INTEGER, reason TEXT, raw TEXT, PRIMARY KEY(source_id,ordinal))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS exclusions(
+        timestamp_ms INTEGER, latitude REAL, longitude REAL,
+        PRIMARY KEY(timestamp_ms,latitude,longitude)) WITHOUT ROWID""")
+
+
+def has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                      (name,)).fetchone() is not None
+
+
+def visible_sql(db, max_accuracy=None):
+    """Eligibility before selecting the representative observation, alias o."""
+    rules = []
+    if has_table(db, "exclusions"):
+        rules.append("""NOT EXISTS (SELECT 1 FROM exclusions e
+            WHERE e.timestamp_ms=o.timestamp_ms AND e.latitude=o.latitude
+            AND e.longitude=o.longitude)""")
+    if max_accuracy:
+        if not isinstance(max_accuracy, int) or max_accuracy < 0:
+            raise ValueError("Accuracy limit must be positive meters.")
+        rules.append(f"(o.accuracy_m IS NULL OR o.accuracy_m <= {int(max_accuracy)})")
+    return " AND ".join(rules) or "1"
+
+
 def _import(db, path, timezone):
     ext = path.suffix.lower()
     if ext not in READERS:
@@ -100,15 +130,17 @@ def _import(db, path, timezone):
         return False
 
     sid = db.execute("""INSERT INTO sources(name,sha256,format,importer_version,zone)
-                        VALUES (?,?,?,?,?)""", (path.name, digest, ext[1:], 1, decision)).lastrowid
+                        VALUES (?,?,?,?,?)""", (path.name, digest, ext[1:], 2, decision)).lastrowid
     warnings = Counter()
     accepted = duplicate = rejected = 0
     first = last = None
     options = dict(mode="r", encoding="utf-8-sig", newline="") if is_csv else dict(mode="rb")
     with path.open(**options) as stream:
         for index, row in enumerate(READERS[ext](stream, zone), 1):
-            if isinstance(row, str):
-                warnings[row] += 1
+            if isinstance(row, Rejection):
+                db.execute("INSERT INTO rejected_rows VALUES(?,?,?,?)",
+                           (sid, index, row.reason, row.raw))
+                warnings[row.reason] += 1
                 rejected += 1
                 continue
             t = row.timestamp_ms
@@ -132,10 +164,11 @@ def _import(db, path, timezone):
     return True
 
 
-def _derive(db, ids=None):
+def _derive(db, ids=None, max_accuracy=None):
     """Stream ordered rows, holding only a single timestamp's alternatives."""
     gap = db.execute("SELECT gap_minutes FROM settings").fetchone()[0] * 60_000
-    query = """SELECT o.id, timestamp_ms,latitude,longitude,altitude_m,accuracy_m,
+    query = f"""SELECT {visible_sql(db, max_accuracy)} AS eligible,
+               o.id, timestamp_ms,latitude,longitude,altitude_m,accuracy_m,
                source_id,s.name AS source_name,track_no,device,provider
                FROM observations o JOIN sources s ON s.id=o.source_id"""
     if ids is not None:
@@ -147,9 +180,14 @@ def _derive(db, ids=None):
     for t, simultaneous in groupby(rows, key=lambda row: row["timestamp_ms"]):
         positions = {}
         for row in simultaneous:
+            if not row["eligible"]:
+                continue
             key = row["latitude"], row["longitude"]
             _, contributors = positions.setdefault(key, (row, set()))
             contributors.add(row["source_id"])
+        if not positions:
+            previous = None
+            continue
         conflict = len(positions) > 1
         for row, contributors in positions.values():
             identity = row["source_id"], row["track_no"], row["device"]
@@ -169,6 +207,7 @@ def _rebuild(db):
 
 def import_files(path, files, timezone=None):
     with connect(path, write=True) as db:
+        _extensions(db)
         added = sum(_import(db, Path(file), timezone) for file in files)
         if added:
             _rebuild(db)
@@ -188,13 +227,13 @@ COLUMNS = ("timestamp_ms", "latitude", "longitude", "altitude_m", "accuracy_m",
            "device", "provider", "observation_id")
 
 
-def _rows(db, start, end, ids):
-    if ids is None or set(ids) == {s[0] for s in db.execute("SELECT id FROM sources")}:
+def _rows(db, start, end, ids, max_accuracy=None):
+    if not max_accuracy and (ids is None or set(ids) == {s[0] for s in db.execute("SELECT id FROM sources")}):
         yield from db.execute("""SELECT * FROM track WHERE timestamp_ms BETWEEN ? AND ?
                                  ORDER BY timestamp_ms,latitude,longitude""", (start, end))
-    elif ids:
+    elif ids or ids is None:
         # Re-select representatives when the original contributor is hidden.
-        for row, segment, conflict, contributors in _derive(db, ids):
+        for row, segment, conflict, contributors in _derive(db, ids, max_accuracy):
             if row["timestamp_ms"] > end:
                 break
             if row["timestamp_ms"] >= start:
@@ -202,19 +241,19 @@ def _rows(db, start, end, ids):
                            source_ids=contributors, observation_id=row["id"])
 
 
-def page(path, start, end, ids=None, index=0):
+def page(path, start, end, ids=None, index=0, max_accuracy=None):
     with connect(path) as db:
         offset = index * PAGE_SIZE
-        rows = [dict(r) for r in islice(_rows(db, start, end, ids), offset, offset + PAGE_SIZE + 1)]
+        rows = [dict(r) for r in islice(_rows(db, start, end, ids, max_accuracy), offset, offset + PAGE_SIZE + 1)]
         return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
-def export_csv(path, output, start, end, ids=None):
+def export_csv(path, output, start, end, ids=None, max_accuracy=None):
     count = 0
     with connect(path) as db, Path(output).open("x", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(COLUMNS)
-        for row in _rows(db, start, end, ids):
+        for row in _rows(db, start, end, ids, max_accuracy):
             writer.writerow([row[key] for key in COLUMNS])
             count += 1
     return count

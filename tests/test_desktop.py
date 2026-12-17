@@ -8,12 +8,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from desktop.window import Window, utc
+from desktop.review import ReviewDialog, SourceDialog
 from location_history import store
 
 
@@ -153,3 +154,129 @@ class DesktopTests(unittest.TestCase):
             w.checks[1].click()
             self.settle()
             self.assertEqual(w.timeline.buckets, [])
+
+    def test_playback_scrub_and_page_transitions(self):
+        w = self.window
+        p = w.playback
+        p.play.click()
+        self.assertTrue(p.timer.isActive())
+        self.assertIs(w.map.selected, w.map.rows[0])
+        p.speed.setCurrentIndex(4)
+        self.assertEqual(p.timer.interval(), 50)
+        p.timer.timeout.emit()
+        self.assertIs(w.map.selected, w.map.rows[1])
+        p.play.click()
+        self.assertFalse(p.timer.isActive())
+        p.slider.setValue(3)
+        self.assertEqual(w.timeline.marker, w.map.rows[3]["timestamp_ms"])
+        chart = w.timeline
+        QTest.mouseClick(chart, Qt.LeftButton, Qt.ShiftModifier, QPoint(chart.width() - 12, 25))
+        self.assertIs(w.map.selected, w.map.rows[-1])
+        self.assertEqual(len(w.map.rows), 6)
+        with patch.object(store, "PAGE_SIZE", 2):
+            w.refresh()
+            self.settle()
+            p.scrub(1)
+            p.next.click()
+            self.settle()
+            self.assertEqual((w.index, p.index), (1, 0))
+            p.prev.click()
+            self.settle()
+            self.assertEqual((w.index, p.index), (0, 1))
+            p.play.click()
+            p.timer.timeout.emit()
+            self.settle()
+            self.assertEqual(w.index, 1)
+            self.assertTrue(p.timer.isActive())
+            w.accuracy.setValue(6)
+            self.assertFalse(p.timer.isActive())
+            self.settle()
+            self.assertEqual(sum(b.count for b in chart.buckets), 4)
+
+    def test_review_exclusions_and_source_removal(self):
+        w = self.window
+        w.playback.next.click()
+        with patch("desktop.window.confirm", return_value=True):
+            w.omit.click()
+        self.settle()
+        self.assertEqual(len(w.map.rows), 5)
+        review = ReviewDialog(w)
+        review.show()
+        review.kind.setCurrentText("Excluded")
+        self.settle()
+        self.assertEqual(len(review.entries), 1)
+        review.action.click()
+        self.settle()
+        self.assertEqual(len(w.map.rows), 6)
+        source = SourceDialog(w, w.sources[0])
+        source.show()
+        self.settle()
+        self.assertIn("3 accepted", source.note.text())
+        with patch("desktop.review.confirm", return_value=True):
+            source.edit(False)
+        self.settle()
+        self.assertEqual(len(w.map.rows), 3)
+        self.assertEqual(len(w.sources), 1)
+
+    def test_review_focus_and_rejected_fields(self):
+        w = self.window
+        path = w.path
+        f = path.parent / "overlap.csv"
+        f.write_text("Date,Time,Latitude,Longitude,Accuracy(m)\n"
+                     "1/1/21,10:10:00,11,22,10\n1/1/21,10:11:00,10,20,5\n"
+                     "1/1/21,10:12:00,120,21,5\n")
+        store.import_files(path, [f], "UTC")
+        w.open_path(path)
+        self.settle()
+        details = SourceDialog(w, w.sources[-1])
+        details.show()
+        self.settle()
+        self.assertEqual(details.table.item(0, 0).text(), "3")
+        self.assertIn("120", details.table.item(0, 2).text())
+        details.reject()
+        review = ReviewDialog(w)
+        review.show()
+        review.kind.setCurrentText("Overlaps")
+        self.settle()
+        self.assertEqual(len(review.entries), 1)
+        review.action.click()
+        self.settle()
+        self.assertEqual(w.filters()[3], [1, 3])
+        review = ReviewDialog(w)
+        review.show()
+        review.kind.setCurrentText("Conflicts")
+        self.settle()
+        self.assertEqual(len(review.entries), 2)
+        review.action.click()
+        self.settle()
+        self.assertEqual(len(w.map.rows), 2)
+        self.assertTrue(w.map.selected["conflict"])
+
+    def test_private_preferences_restore(self):
+        w = self.window
+        db = w.path
+        settings = QSettings(str(db.parent / "prefs.ini"), QSettings.IniFormat)
+        w.settings = settings
+        w.focus_source(1)
+        w.accuracy.setValue(6)
+        w.period.setCurrentText("Year")
+        w.playback.speed.setCurrentIndex(3)
+        w.lines.setChecked(False)
+        self.settle()
+        w.map.zoom_at(1, QPointF(100, 100))
+        expected = w.map.center, w.map.zoom
+        w.close()
+        self.window = Window(settings)
+        self.addCleanup(self.window.close)
+        w = self.window
+        w.show()
+        w.open_path(db)
+        self.settle()
+        self.assertEqual(expected, (w.map.center, w.map.zoom))
+        self.assertEqual(w.filters()[3], [1])
+        self.assertEqual(w.accuracy.value(), 6)
+        self.assertEqual(len(w.map.rows), 2)
+        self.assertEqual(w.period.currentText(), "Year")
+        self.assertEqual(w.playback.speed.currentIndex(), 3)
+        self.assertFalse(w.lines.isChecked())
+        self.assertFalse(w.map.online)

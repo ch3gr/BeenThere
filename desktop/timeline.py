@@ -16,6 +16,7 @@ def format_utc(t, pattern="dd MMM yyyy  HH:mm:ss.zzz"):
 class Timeline(QWidget):
     # Python objects keep 64-bit Unix milliseconds intact across Qt signals.
     selected = Signal(object, object)
+    scrubbed = Signal(object)
     reset = Signal()
 
     def __init__(self):
@@ -28,6 +29,7 @@ class Timeline(QWidget):
         self.buckets = []
         self.anchor = self.hover = self.marker = None
         self.loading = False
+        self.scrubbing = False
 
     def set_interval(self, start, end):
         self.start, self.end = start, end
@@ -65,6 +67,10 @@ class Timeline(QWidget):
         nearest = min(self.buckets, key=lambda b: abs(self.bar_x(b) - x), default=None)
         if nearest and abs(self.bar_x(nearest) - x) <= max(5, self.extent / (2 * min(BUCKETS, self.span))):
             return nearest
+
+    def dragged_interval(self, a, b):
+        # Include the full pixels touched at both ends, even at odd widths.
+        return self.time_at(min(a, b) - .5), self.time_at(max(a, b) + .5)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -136,14 +142,21 @@ class Timeline(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.RightButton:
             self.reset.emit()
+        elif event.button() == Qt.LeftButton and event.modifiers() & Qt.ShiftModifier:
+            self.scrubbing = True
+            self.scrubbed.emit(self.time_at(event.position().x()))
         elif event.button() == Qt.LeftButton:
             self.anchor = self.hover = event.position().x()
             self.update()
 
     def mouseMoveEvent(self, event):
         self.hover = x = event.position().x()
+        if self.scrubbing:
+            self.scrubbed.emit(self.time_at(x))
+            self.update()
+            return
         if self.anchor is not None:
-            a, b = sorted([self.time_at(self.anchor), self.time_at(x)])
+            a, b = self.dragged_interval(self.anchor, x)
             text = f"{format_utc(a)}  –  {format_utc(b)} UTC"
         elif bucket := self.nearest(x):
             text = (f"{bucket.count:,} points  ·  UTC\n{format_utc(bucket.first)}"
@@ -159,6 +172,10 @@ class Timeline(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):
+        if self.scrubbing:
+            self.scrubbing = False
+            self.scrubbed.emit(self.time_at(event.position().x()))
+            return
         if event.button() != Qt.LeftButton or self.anchor is None:
             return
         a, b = self.anchor, event.position().x()
@@ -166,7 +183,7 @@ class Timeline(QWidget):
         QToolTip.hideText()
         self.update()
         if abs(b - a) >= 4:
-            self.selected.emit(*sorted((self.time_at(a), self.time_at(b))))
+            self.selected.emit(*self.dragged_interval(a, b))
         elif bucket := self.nearest(b):
             self.selected.emit(bucket.first, bucket.last)
 
