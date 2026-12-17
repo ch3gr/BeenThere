@@ -2,7 +2,7 @@ from functools import partial
 from pathlib import Path
 import json
 
-from PySide6.QtCore import (QDateTime, QObject, QRunnable, Qt, QThreadPool, QTimer,
+from PySide6.QtCore import (QDateTime, QObject, QRunnable, Qt, QThreadPool, QTimer, QTimeZone,
                             Signal, Slot)
 from PySide6.QtWidgets import (QCheckBox, QDateTimeEdit, QFileDialog, QFrame,
                                QHBoxLayout, QInputDialog, QLabel, QMainWindow,
@@ -15,7 +15,7 @@ from .map import Map, color
 
 
 def utc(t):
-    return QDateTime.fromMSecsSinceEpoch(t, Qt.UTC)
+    return QDateTime.fromMSecsSinceEpoch(t, QTimeZone.utc())
 
 
 def stamp(t):
@@ -157,7 +157,7 @@ class Window(QMainWindow):
         for title, edit in [("From", self.start), ("Until", self.end)]:
             row = line(None)
             row.addWidget(label(title))
-            edit.setTimeZone(utc(0).timeZone())
+            edit.setTimeZone(QTimeZone.utc())
             edit.setDisplayFormat("yyyy-MM-dd  HH:mm:ss.zzz")
             edit.setCalendarPopup(True)
             edit.setKeyboardTracking(False)
