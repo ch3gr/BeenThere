@@ -1,5 +1,9 @@
 # Verification
 
+## Interrupted SQLite writes
+
+Reproduced SQLite error 776 (`SQLITE_READONLY_ROLLBACK`) on an interrupted transaction. Checked recovery on a copy before opening the original. The recovered database passed integrity and foreign-key checks and contained zero sources following the user's removals. Verified a subsequent read-only open. Synthetic tests interrupt a writer process after it spills dirty pages, check recovery after source removal and with committed observations present, and verify that an unrelated application database is left untouched.
+
 ## Import timezone and cancellation
 
 Verified the Windows dialog on DISPLAY3 with Europe/Bucharest preselected. The installed catalog listed 598 named zones and 105 suggested fixed offsets. The prompt requires confirmation. Tested Esc after the status bar reached 5,000 records in the second file of a synthetic batch with a 100,000-row CSV. Neither file remained in the disposable database, and a subsequent import succeeded. The existing personal database was not used for cancellation tests.

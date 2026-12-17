@@ -410,7 +410,7 @@ class Window(QMainWindow):
         def work():
             if create:
                 store.create(path)
-            return store.summary(path)
+            return store.open_database(path)
 
         self.message.setText("Opening database…")
         self.run(work, partial(self.populate, path, restore=not create), lock=True)

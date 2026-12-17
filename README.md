@@ -81,6 +81,10 @@ Online tiles are © [OpenStreetMap contributors](https://www.openstreetmap.org/c
 
 The SQLite file and CSV exports are unencrypted. Store them privately. The database is self-contained after import. Back it up with the app closed. The original inputs are only read. Keep private files and settings in the ignored `data\` directory or outside the repository.
 
+### Opening after an interruption
+
+If the app or computer stopped during a write, keep the database and its `-journal` file together. Open the database in the desktop app with write access to the files and folder. SQLite uses the journal to undo unfinished work and preserve the last committed state. Never delete the journal manually. The read-only Python example cannot perform recovery. After reopening, you can retry the interrupted import.
+
 ## SQLite interface v1
 
 The application ID is `0x4C484953` and `PRAGMA user_version` is 1. Read the public `track` view with a read-only URI. The example uses only the Python standard library. Omit `--count` to print the rows.

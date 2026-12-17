@@ -1,5 +1,8 @@
 import csv
 import json
+import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -34,6 +37,50 @@ class HistoryTests(unittest.TestCase):
 
     def google(self, name, *rows):
         return self.file(name, json.dumps({"locations": rows}))
+
+    def interrupt_writer(self):
+        # A tiny page cache forces dirty pages to disk before the writer exits.
+        # Use a separate process so SQLite cannot do a normal rollback on close.
+        subprocess.run([sys.executable, "-c", """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('PRAGMA journal_mode=DELETE')
+db.execute('PRAGMA cache_size=2')
+db.execute('BEGIN IMMEDIATE')
+db.execute('UPDATE settings SET gap_minutes=999')
+db.execute('CREATE TABLE unfinished(data BLOB)')
+db.execute('INSERT INTO unfinished VALUES(zeroblob(1048576))')
+os._exit(0)
+""", str(self.db)], check=True, timeout=15)
+        with self.assertRaises(sqlite3.OperationalError) as caught:
+            store.summary(self.db)
+        self.assertEqual(caught.exception.sqlite_errorcode, sqlite3.SQLITE_READONLY_ROLLBACK)
+
+    def test_open_recovers_interrupted_write_after_removal(self):
+        from location_history.management import edit_source
+        store.import_files(self.db, [self.google("old.json", location())])
+        edit_source(self.db, store.summary(self.db)[0][0])
+        self.interrupt_writer()
+        self.assertEqual(store.open_database(self.db), ([], store.DEFAULT_GAP))
+        with store.connect(self.db) as db:
+            self.assertFalse(store.has_table(db, "unfinished"))
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(store.import_files(self.db, [self.google("new.json", location())]), 1)
+
+    def test_open_recovery_preserves_committed_history(self):
+        store.import_files(self.db, [self.google("keep.json", location())])
+        before = store.summary(self.db)
+        self.interrupt_writer()
+        self.assertEqual(store.open_database(self.db), before)
+        self.assertEqual(len(list(query(self.db, *ALL))), 1)
+
+    def test_open_does_not_recover_other_applications(self):
+        with store.connect(self.db, write=True) as db:
+            db.execute("PRAGMA application_id=42")
+        self.interrupt_writer()
+        with self.assertRaises(ValueError):
+            store.open_database(self.db)
+        self.assertTrue(Path(str(self.db) + "-journal").exists())
 
     def test_kml_order_duplicates_and_boundaries(self):
         path = self.file("a.kml", """

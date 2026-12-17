@@ -1,6 +1,6 @@
 """SQLite v1. Open a fresh connection in each calling worker."""
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import astuple
 from hashlib import sha256
 from io import BufferedReader, FileIO, TextIOWrapper
@@ -105,6 +105,39 @@ def connect(path, *, write=False, initialize=False):
         raise
     finally:
         db.close()
+
+
+def open_database(path):
+    """Open from the desktop, allowing SQLite to undo an interrupted transaction."""
+    try:
+        return summary(path)
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise
+
+    # SQLite cannot read even the schema until it replays a hot journal.
+    # Check the on-disk application ID first to avoid recovering unrelated files.
+    path = Path(path).resolve()
+    with path.open("rb") as stream:
+        header = stream.read(72)
+    if (header[:16] != b"SQLite format 3\x00" or
+            int.from_bytes(header[68:72], "big") != APP_ID or
+            int.from_bytes(header[60:64], "big") != VERSION):
+        raise ValueError("Choose a Location History v1 database.")
+
+    checkpoint("Recovering an interrupted database transaction…")
+    try:
+        # mode=rw allows SQLite's own rollback without creating a missing file.
+        # query_only keeps application SQL read-only during this short retry.
+        with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA application_id").fetchone()
+    except sqlite3.OperationalError as error:
+        raise sqlite3.OperationalError(
+            "SQLite could not recover an interrupted write. Keep the database and "
+            "its -journal file together. Close other users of the database and "
+            f"check write access to both files and their folder. ({error})") from error
+    return summary(path)
 
 
 def summary(path):

@@ -30,4 +30,6 @@ Read README.md and PROJECT_SPEC.md first. The handoff is an unchanged historical
 
 Run `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` from the project root. For UI changes launch `.\.venv\Scripts\python.exe main.py --screen DISPLAY3` and verify offline navigation, overlapping hits, source filters and UTC ranges. Use a disposable synthetic database for changes affecting writes. Check read-only consumers with examples/query.py. Document any unverified behavior.
 
-The initial local database uses Europe/Athens for App Usage. The three handoff samples give 369 valid observations and 366 distinct time-position pairs. Compare counts independently of screen markers. No need to access the original directory to run the app or tests.
+The historical sample verification used Europe/Athens for App Usage. The three handoff samples give 369 valid observations and 366 distinct time-position pairs. The user has since removed sources. Never assume that the current database contains the samples or repopulate it without a request.
+
+The desktop opens through `store.open_database`. Only a matching SQLite rollback error on a recognized application database warrants a recovery retry. Leave rollback journals to SQLite. Never delete one manually. Keep external queries read-only and use temporary databases for crash tests.
