@@ -1,0 +1,31 @@
+QWidget { font: 10pt "Segoe UI"; color: #23394b; }
+QFrame#header { background: #152d40; }
+QLabel#title { font: 600 16pt "Segoe UI"; color: white; padding-right: 12px; }
+QLabel#file { color: #bbd2df; }
+QWidget#sidebar, QWidget#panel, QScrollArea { background: #edf2f6; }
+QFrame#card, QWidget#tools, QFrame#drawer { background: #ffffff; }
+QFrame#card { border: 1px solid #d5dfe6; border-radius: 6px; }
+QLabel#heading, QLabel#count { font: 600 11pt "Segoe UI"; }
+QLabel#source { font: 600 10pt "Segoe UI"; }
+QLabel#meta, QLabel#warning, QLabel#dates, QLabel#status { font-size: 9pt; }
+QLabel#meta { color: #536978; }
+QLabel#warning { color: #965000; }
+QLabel#status { background: #203d50; color: #e6f4fb; padding: 6px 16px; }
+QLabel#credit { background: rgba(255,255,255,225); padding: 3px 7px; font-size: 9pt; }
+QPushButton, QDateTimeEdit, QSpinBox {
+    border: 1px solid #becfd9; background: white; border-radius: 5px;
+    padding: 6px 11px; font-weight: 600;
+}
+QDateTimeEdit { min-width: 216px; font-weight: 400; }
+QSpinBox { font-weight: 400; }
+QPushButton:hover { background: #eaf3ff; border-color: #86adcc; }
+QPushButton:pressed { background: #cfdfed; }
+QPushButton#primary { background: #42dbc0; color: #0c303e; border-color: #42dbc0; }
+QPushButton#primary:hover { background: #7de8d4; }
+QPushButton#link { background: transparent; color: #1163ae; border: 0; padding: 3px; }
+QPushButton#link:hover { color: #09375e; text-decoration: underline; }
+QPushButton#zoom { font: 16pt "Segoe UI"; padding: 0; }
+QPushButton:disabled, QPushButton#primary:disabled { color: #91a0ad; background: #dae2e7; border-color: #dae2e7; }
+QCheckBox { spacing: 6px; }
+QCheckBox::indicator { width: 16px; height: 16px; }
+QToolTip { background: #ffffff; color: #183143; }

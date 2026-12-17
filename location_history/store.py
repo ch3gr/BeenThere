@@ -1,0 +1,220 @@
+"""SQLite v1. Open a fresh connection in each calling worker."""
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import astuple
+from hashlib import file_digest
+from itertools import groupby, islice
+from pathlib import Path
+import csv
+import json
+import sqlite3
+
+from .readers import READERS, parse_zone
+
+APP_ID = 0x4C484953
+VERSION = 1
+DEFAULT_GAP = 30  # minutes
+PAGE_SIZE = 20000
+
+SCHEMA = f"""
+PRAGMA application_id={APP_ID};
+PRAGMA user_version={VERSION};
+CREATE TABLE settings(gap_minutes INTEGER NOT NULL);
+INSERT INTO settings VALUES ({DEFAULT_GAP});
+CREATE TABLE sources(
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT UNIQUE NOT NULL,
+    format TEXT, importer_version INTEGER, zone TEXT,
+    accepted INTEGER, duplicates INTEGER, rejected INTEGER, warnings TEXT,
+    first_ms INTEGER, last_ms INTEGER
+);
+CREATE TABLE observations(
+    id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources,
+    ordinal INTEGER, timestamp_ms INTEGER NOT NULL, latitude REAL NOT NULL,
+    longitude REAL NOT NULL, altitude_m REAL, accuracy_m REAL,
+    original_time TEXT, track_no INTEGER, device TEXT, provider TEXT, metadata TEXT
+);
+CREATE INDEX chronological ON observations(timestamp_ms, latitude, longitude);
+CREATE INDEX by_source ON observations(source_id, timestamp_ms);
+CREATE TABLE segments(
+    observation_id INTEGER PRIMARY KEY REFERENCES observations,
+    segment_id INTEGER, conflict INTEGER, source_ids TEXT
+);
+CREATE VIEW track AS
+SELECT o.timestamp_ms, o.latitude, o.longitude, o.altitude_m, o.accuracy_m,
+       g.segment_id, o.source_id, s.name AS source_name, g.source_ids,
+       g.conflict, o.device, o.provider, o.id AS observation_id
+FROM observations o JOIN segments g ON g.observation_id=o.id
+JOIN sources s ON s.id=o.source_id;
+"""
+
+
+def create(path):
+    path = Path(path)
+    path.touch(exist_ok=False)
+    try:
+        with connect(path, write=True, initialize=True) as db:
+            db.executescript(SCHEMA)
+    except Exception:
+        path.unlink()
+        raise
+
+
+@contextmanager
+def connect(path, *, write=False, initialize=False):
+    uri = Path(path).resolve().as_uri() + ("?mode=rw" if write else "?mode=ro")
+    db = sqlite3.connect(uri, uri=True, timeout=15)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        if not initialize:
+            if (db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or
+                    db.execute("PRAGMA user_version").fetchone()[0] != VERSION):
+                raise ValueError("Choose a Location History v1 database.")
+        with db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+    finally:
+        db.close()
+
+
+def summary(path):
+    with connect(path) as db:
+        return ([dict(row) for row in db.execute("SELECT * FROM sources ORDER BY id")],
+                db.execute("SELECT gap_minutes FROM settings").fetchone()[0])
+
+
+def _import(db, path, timezone):
+    ext = path.suffix.lower()
+    if ext not in READERS:
+        raise ValueError(f"Unsupported file type: {ext}")
+    is_csv = ext == ".csv"
+    zone = parse_zone(timezone) if is_csv else None
+    decision = timezone if is_csv else "Embedded offset"
+    with path.open("rb") as stream:
+        digest = file_digest(stream, "sha256").hexdigest()
+    found = db.execute("SELECT zone FROM sources WHERE sha256=?", (digest,)).fetchone()
+    if found:
+        if found[0] != decision:
+            raise ValueError(f"{path.name} already imported with timezone {found[0]}.")
+        return False
+
+    sid = db.execute("""INSERT INTO sources(name,sha256,format,importer_version,zone)
+                        VALUES (?,?,?,?,?)""", (path.name, digest, ext[1:], 1, decision)).lastrowid
+    warnings = Counter()
+    accepted = duplicate = rejected = 0
+    first = last = None
+    options = dict(mode="r", encoding="utf-8-sig", newline="") if is_csv else dict(mode="rb")
+    with path.open(**options) as stream:
+        for index, row in enumerate(READERS[ext](stream, zone), 1):
+            if isinstance(row, str):
+                warnings[row] += 1
+                rejected += 1
+                continue
+            t = row.timestamp_ms
+            first = min(first, t) if first is not None else t
+            last = max(last, t) if last is not None else t
+            if row.accuracy_m is not None and row.accuracy_m >= 1000:
+                warnings["accuracy ≥ 1 km"] += 1
+            if db.execute("""SELECT 1 FROM observations WHERE timestamp_ms=?
+                            AND latitude=? AND longitude=? LIMIT 1""",
+                          (t, row.latitude, row.longitude)).fetchone():
+                duplicate += 1
+            db.execute("INSERT INTO observations VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (sid, index, *astuple(row)))
+            accepted += 1
+    notes = ", ".join(f"{n} × {reason}" for reason, n in warnings.items())
+    if not accepted:
+        raise ValueError(f"{path.name}: no valid observations. {notes}")
+    db.execute("""UPDATE sources SET accepted=?,duplicates=?,rejected=?,warnings=?,
+                  first_ms=?,last_ms=? WHERE id=?""",
+               (accepted, duplicate, rejected, notes, first, last, sid))
+    return True
+
+
+def _derive(db, ids=None):
+    """Stream ordered rows, holding only a single timestamp's alternatives."""
+    gap = db.execute("SELECT gap_minutes FROM settings").fetchone()[0] * 60_000
+    query = """SELECT o.id, timestamp_ms,latitude,longitude,altitude_m,accuracy_m,
+               source_id,s.name AS source_name,track_no,device,provider
+               FROM observations o JOIN sources s ON s.id=o.source_id"""
+    if ids is not None:
+        query += " WHERE source_id IN (SELECT value FROM json_each(?))"
+    query += " ORDER BY timestamp_ms,latitude,longitude,o.id"
+    rows = db.execute(query, () if ids is None else (json.dumps(ids),))
+    previous = None
+    segment = 0
+    for t, simultaneous in groupby(rows, key=lambda row: row["timestamp_ms"]):
+        positions = {}
+        for row in simultaneous:
+            key = row["latitude"], row["longitude"]
+            _, contributors = positions.setdefault(key, (row, set()))
+            contributors.add(row["source_id"])
+        conflict = len(positions) > 1
+        for row, contributors in positions.values():
+            identity = row["source_id"], row["track_no"], row["device"]
+            if (conflict or previous is None or identity != previous[0]
+                    or t - previous[1] > gap or abs(row["longitude"] - previous[2]) > 180):
+                segment += 1
+            previous = None if conflict else (identity, t, row["longitude"])
+            yield row, segment, int(conflict), json.dumps(sorted(contributors))
+
+
+def _rebuild(db):
+    db.execute("DELETE FROM segments")
+    db.executemany("INSERT INTO segments VALUES (?,?,?,?)",
+                   ((row["id"], segment, conflict, ids)
+                    for row, segment, conflict, ids in _derive(db)))
+
+
+def import_files(path, files, timezone=None):
+    with connect(path, write=True) as db:
+        added = sum(_import(db, Path(file), timezone) for file in files)
+        if added:
+            _rebuild(db)
+        return added
+
+
+def set_gap(path, minutes):
+    if not isinstance(minutes, int) or not 1 <= minutes <= 1440:
+        raise ValueError("Drawing gap must be between 1 and 1440 minutes.")
+    with connect(path, write=True) as db:
+        db.execute("UPDATE settings SET gap_minutes=?", (minutes,))
+        _rebuild(db)
+
+
+COLUMNS = ("timestamp_ms", "latitude", "longitude", "altitude_m", "accuracy_m",
+           "segment_id", "source_id", "source_name", "source_ids", "conflict",
+           "device", "provider", "observation_id")
+
+
+def _rows(db, start, end, ids):
+    if ids is None or set(ids) == {s[0] for s in db.execute("SELECT id FROM sources")}:
+        yield from db.execute("""SELECT * FROM track WHERE timestamp_ms BETWEEN ? AND ?
+                                 ORDER BY timestamp_ms,latitude,longitude""", (start, end))
+    elif ids:
+        # Re-select representatives when the original contributor is hidden.
+        for row, segment, conflict, contributors in _derive(db, ids):
+            if row["timestamp_ms"] > end:
+                break
+            if row["timestamp_ms"] >= start:
+                yield dict(row, segment_id=segment, conflict=conflict,
+                           source_ids=contributors, observation_id=row["id"])
+
+
+def page(path, start, end, ids=None, index=0):
+    with connect(path) as db:
+        offset = index * PAGE_SIZE
+        rows = [dict(r) for r in islice(_rows(db, start, end, ids), offset, offset + PAGE_SIZE + 1)]
+        return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+
+
+def export_csv(path, output, start, end, ids=None):
+    count = 0
+    with connect(path) as db, Path(output).open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(COLUMNS)
+        for row in _rows(db, start, end, ids):
+            writer.writerow([row[key] for key in COLUMNS])
+            count += 1
+    return count

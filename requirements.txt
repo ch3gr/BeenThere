@@ -1,0 +1,5 @@
+defusedxml==0.7.1
+ijson==3.6.0
+PySide6-Essentials==6.12.1
+shiboken6==6.12.1
+tzdata==2026.6

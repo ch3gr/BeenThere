@@ -1,0 +1,24 @@
+# Working on Location History
+
+Read README.md and PROJECT_SPEC.md first. The handoff is an unchanged historical record. Keep implementation notes and checks in README.md and VERIFICATION.md.
+
+## Boundaries
+
+- This repository is a standalone Python/PySide6 project. Do not edit LookAtThis, open its catalog, add runtime dependencies on its paths, or implement an integration without a new request.
+- Treat original exports as private and read-only. Never commit personal observations, coordinates, database files, CSV exports, real screenshots, tile caches or local settings. Use ignored data/ for private runs. Check `git status --short --untracked-files=all` before staging.
+- Keep the map usable offline. Online tiles require explicit opt-in and visible attribution. Never upload observations. Use synthetic fixtures for tests and avoid logging precise positions.
+- Use the repository's .venv and pinned requirements. No system installations. In PowerShell, confirm the working directory before modifying files.
+
+## Code map
+
+- `location_history/readers.py` normalizes supported records and handles explicit CSV timezones. Never guess a timezone from the machine or a date from a filename.
+- `location_history/store.py` owns SQLite transactions, import fingerprints, source provenance, track segments, paging and export. Keep the processing package free of Qt. Maintain the v1 track view or supply an explicit migration and document interface changes.
+- Preserve all valid observations, unknown accuracy, track boundaries and conflicting records. Never interpolate in storage. Any future matching threshold must be independent of drawing gaps.
+- `desktop/window.py` runs I/O, SQL and track preparation on workers with separate connections. Discard stale requests. `desktop/map.py` draws the overlay and handles selection. `desktop/basemap.py` owns projection, Natural Earth assets and optional tile requests.
+- `main.py` is the entry point. The Windows launcher opens the local sample database when present. Keep the database user-selectable.
+
+## Verification
+
+Run `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` from the project root. For UI changes launch `.\.venv\Scripts\python.exe main.py --screen DISPLAY3` and verify offline navigation, overlapping hits, source filters and UTC ranges. Use a disposable synthetic database for changes affecting writes. Check read-only consumers with examples/query.py. Document any unverified behavior.
+
+The initial local database uses Europe/Athens for App Usage. The three handoff samples give 369 valid observations and 366 distinct time-position pairs. Compare counts independently of screen markers. No need to access the original directory to run the app or tests.

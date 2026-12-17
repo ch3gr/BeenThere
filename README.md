@@ -1,0 +1,78 @@
+# Location History
+
+A standalone Windows desktop app for inspecting personal KML, Google JSON and App Usage (PRO) CSV exports. Python and SQLite handle the history. PySide6 draws the map locally.
+
+## Open the map
+
+Double-click **Location History.cmd** in the project folder. It opens `data\history.sqlite` when present and prefers DISPLAY3, with the primary display as fallback. On a fresh checkout, set up the environment first and use **New** to choose a new database file. **Open** selects an existing Location History database.
+
+- Choose **Solo** on a source to see its track up close. **Show all** restores every source. The date interval stays in effect until **Reset**.
+- Drag to pan, scroll over a point to zoom, or use **+**, **−** and **Fit visible**. Small-scale count markers use colored arcs to show which sources are present. Zoom in for individual points.
+- Click a point or count marker. Use **‹** and **›** in the bottom panel to inspect nearby or stationary observations. Time is UTC. Accuracy is the reported radius in meters. Red rings flag simultaneous conflicting positions.
+- **From** and **Until** include both endpoints at millisecond precision. **Export CSV** writes the complete selected interval and checked sources to a new file, including all pages. Use a new filename to avoid overwriting originals.
+- **Track lines** toggles connections. **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
+
+## Set up and run in PowerShell
+
+Run from the repository root. This workspace already has a local `.venv`. The development machine had Python 3.13.14, 3.12.11 and 3.10.17 installed. The app was tested on 64-bit CPython 3.12.11. The pinned dependencies include the Qt Essentials distribution, a streaming JSON reader, a defensive XML reader and IANA timezone data.
+
+```powershell
+# Fresh checkout with uv and Python 3.12 already installed
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt
+
+# Launch with an empty window, or supply an existing database
+.\.venv\Scripts\python.exe main.py
+.\.venv\Scripts\python.exe main.py .\data\history.sqlite --screen DISPLAY3
+
+# Run the synthetic tests, including the offscreen Qt window
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+If using a regular Python 3.12 installation with pip, replace the two uv commands with `python -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Activation is optional. No Qt SDK, WebEngine, JavaScript, web server or separate application is required.
+
+## Import and privacy
+
+**Import** accepts several files in one transaction. File contents are identified by SHA-256. A renamed copy is skipped. Overlapping but different files retain their own raw observations. A malformed file or a file with no valid observations rolls back the batch. For partially valid files, the source card summarizes rejected rows and warnings. Hover over the date for the exact UTC range or over a shortened filename for its full name.
+
+| Input | Interpretation |
+| --- | --- |
+| KML | Pair `when` and `gx:coord` by index inside each track. Read longitude, latitude, optional altitude and explicit time offset. |
+| Google JSON | Stream `locations`. Use the location's own ISO timestamp, E7 coordinates, source, device tag and optional accuracy and altitude. |
+| App Usage CSV | Quoted Date, Time, Latitude, Longitude, Accuracy(m). Use M/D/YY and 24-hour time. Ignore descriptive footer rows. |
+
+Enter the timezone for each batch containing CSV files. Use an IANA name such as `Europe/Athens` or a fixed offset such as `+02:00`. Import batches with different zones separately. Ambiguous and nonexistent local times are rejected with a warning. A previously imported CSV cannot silently be reassigned to another zone.
+
+By default the map uses a coordinate grid and bundled [Natural Earth](https://www.naturalearthdata.com/) land and populated places. These are generalized shapes and labels for orientation. The [public domain](https://www.naturalearthdata.com/about/terms-of-use/) assets under `desktop/assets` are gzipped polygon rings and city records derived from the [1:50m GeoJSON files](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson). Street detail requires selecting **Street map** and confirming the prompt.
+
+Online tiles are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Requests reveal the viewed area and IP address to the provider. The app requests visible tiles on demand and uses a local Qt HTTP disk cache under the application cache directory. See the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/). There is no bulk download, remote script, observation upload, telemetry or reverse geocoding.
+
+The SQLite file and CSV exports are unencrypted. Store them privately. The database is self-contained after import. Back it up with the app closed. The original inputs are only read. Keep private files and settings in the ignored `data\` directory or outside the repository.
+
+## SQLite interface v1
+
+The application ID is `0x4C484953` and `PRAGMA user_version` is 1. Read the public `track` view with a read-only URI. The example uses only the Python standard library. Omit `--count` to print the rows.
+
+```powershell
+python .\examples\query.py .\data\history.sqlite 2015-01-01T00:00:00Z 2027-01-01T00:00:00Z --count
+```
+
+| Column | Meaning |
+| --- | --- |
+| `timestamp_ms` | Indexed underlying UTC Unix milliseconds |
+| `latitude`, `longitude` | WGS84 decimal degrees |
+| `altitude_m`, `accuracy_m` | Nullable meters. Missing values remain NULL. |
+| `segment_id` | Draw a separate curve for each ID, ordered by time. IDs can change after imports, gap changes or source filtering. |
+| `source_id`, `source_name`, `observation_id` | Representative source and observation, chosen by first import and file order |
+| `source_ids` | JSON array of all contributing source IDs |
+| `conflict` | 1 for different positions at the same instant, otherwise 0 |
+| `device`, `provider` | Optional device tag and provider from the representative observation |
+
+The view collapses exact time, latitude and longitude matches. Raw metadata remains in the internal tables. Track segments break at source, device and native track changes, long gaps, longitude jumps over 180° and both sides of a conflict. No averaging, interpolation or quality filtering occurs. The filtered map and export derive representatives from the checked sources. The public view covers the entire database.
+
+## Implementation and limits
+
+- `location_history/` contains the Qt-independent importers, SQLite access, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
+- JSON and CSV stream. KML holds one track's elements at a time. The map receives up to 20,000 chronological points per page. **Fit visible** fits the displayed page. Full-resolution export streams every matching row.
+- Segment rebuilding scans the history after imports and gap changes. Source-filtered queries can scan earlier observations. Multi-million-row performance has yet to be measured. The display uses Web Mercator with latitude clipped near ±85.05°. Very close points can overlap. Use inspection to step through them.
+- [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run for the first milestone. Later work includes real overlap resolution, timeline navigation and additional adapters.

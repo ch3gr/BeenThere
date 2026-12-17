@@ -1,0 +1,60 @@
+"""Launch with an optional path to an existing local database."""
+import argparse
+from pathlib import Path
+import sys
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from desktop.window import Window
+
+
+def display_name(screen):
+    """Qt may expose only the monitor model on Windows."""
+    if sys.platform != "win32":
+        return screen.name()
+    import ctypes
+    from ctypes import wintypes
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+                    ("work", wintypes.RECT), ("flags", wintypes.DWORD),
+                    ("device", wintypes.WCHAR * 32)]
+
+    user = ctypes.windll.user32
+    user.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    user.MonitorFromPoint.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+    area = screen.geometry()
+    monitor = user.MonitorFromPoint(wintypes.POINT(area.x() + 1, area.y() + 1), 0)
+    info = MonitorInfo()
+    info.size = ctypes.sizeof(info)
+    if monitor and user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return info.device.rsplit("\\", 1)[-1]
+    return screen.name()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("database", type=Path, nargs="?")
+    parser.add_argument("--screen", help="Preferred display name, e.g. DISPLAY3")
+    args = parser.parse_args()
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("Location History")
+    app.setStyle("Fusion")
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    app.setStyleSheet((Path(__file__).parent / "desktop/style.qss").read_text(encoding="utf-8"))
+    window = Window()
+    screen = next((s for s in app.screens() if args.screen and
+                   args.screen.upper() in (display_name(s).upper(), s.name().upper())), app.primaryScreen())
+    area = screen.availableGeometry()
+    window.resize(min(area.width() - 40, window.width()), min(area.height() - 60, window.height()))
+    window.move(area.center() - window.rect().center())
+    window.show()
+    if args.database:
+        window.open_path(args.database)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
