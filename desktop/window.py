@@ -10,8 +10,10 @@ from PySide6.QtWidgets import (QCheckBox, QDateTimeEdit, QFileDialog, QFrame,
                                QVBoxLayout, QWidget)
 
 from location_history import store
+from location_history.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
 from .map import Map, color
+from .timeline import Timeline
 
 
 def utc(t):
@@ -22,9 +24,9 @@ def stamp(t):
     return utc(t).toString("yyyy-MM-dd HH:mm:ss.zzz")
 
 
-def load_page(*args):
-    rows, more = store.page(*args)
-    return prepare(rows), more
+def load_page(path, start, end, ids, index):
+    rows, more = store.page(path, start, end, ids, index)
+    return prepare(rows), more, coverage(path, start, end, ids)
 
 
 def button(text, callback, name=""):
@@ -125,6 +127,7 @@ class Window(QMainWindow):
         right.addWidget(tools)
         self.map = Map()
         right.addWidget(self.map, 1)
+        self.build_timeline(right)
         self.build_inspector(right)
         self.map.inspected.connect(self.inspect)
         self.message = label("Open a database or create one to import KML, JSON and App Usage CSV.", "status")
@@ -172,6 +175,53 @@ class Window(QMainWindow):
         gap.addWidget(button("Apply", self.change_gap))
         stack.addLayout(gap)
 
+    def build_timeline(self, right):
+        self.ranges = []
+        self.navigation = QWidget(objectName="tools")
+        bar = line(self.navigation, 8, (16, 5, 16, 0))
+        self.total = label("Coverage  ·  UTC", "heading")
+        bar.addWidget(self.total, 1)
+        self.undo = button("Back", self.previous_range, "link")
+        self.undo.setToolTip("Return to the previous timeline interval")
+        bar.addWidget(self.undo)
+        for caption, direction in [("‹ Day", -1), ("Day ›", 1)]:
+            day = button(caption, partial(self.browse_day, direction))
+            day.setToolTip("Skip to a recorded UTC day, wrapping at the ends")
+            bar.addWidget(day)
+        bar.addWidget(button("All time", self.reset_range))
+        right.addWidget(self.navigation)
+        self.timeline = Timeline()
+        self.timeline.selected.connect(self.select_range)
+        self.timeline.reset.connect(self.reset_range)
+        right.addWidget(self.timeline)
+
+    def select_range(self, start, end, remember=True):
+        if not self.sources or self.busy:
+            return
+        _, old_start, old_end, _ = self.filters()
+        start = max(start, min(s["first_ms"] for s in self.sources))
+        end = min(end, max(s["last_ms"] for s in self.sources))
+        if start > end or (start, end) == (old_start, old_end):
+            return
+        if remember and old_start <= old_end:
+            self.ranges.append((old_start, old_end))
+            self.ranges = self.ranges[-50:]
+        self.undo.setEnabled(bool(self.ranges))
+        self.start.setDateTime(utc(start))
+        self.end.setDateTime(utc(end))
+
+    def previous_range(self):
+        if self.ranges:
+            self.select_range(*self.ranges.pop(), remember=False)
+            self.undo.setEnabled(bool(self.ranges))
+
+    def browse_day(self, direction):
+        args = self.filters()
+        if args[3]:
+            self.run(partial(adjacent_day, *args, direction),
+                     lambda result: self.select_range(*result) if result else None,
+                     generation=self.generation)
+
     def build_inspector(self, right):
         drawer = QFrame(objectName="drawer")
         layout = line(drawer, 8, (16, 10, 16, 10))
@@ -218,6 +268,10 @@ class Window(QMainWindow):
         self.open.setEnabled(not self.busy)
         self.add.setEnabled(bool(self.path) and not self.busy)
         self.sidebar.setEnabled(bool(self.sources) and not self.busy)
+        self.navigation.setVisible(bool(self.sources))
+        self.timeline.setVisible(bool(self.sources))
+        self.navigation.setEnabled(not self.busy)
+        self.timeline.setEnabled(not self.busy)
         self.export.setEnabled(bool(self.sources) and not self.busy)
         self.back.setEnabled(not self.busy)
         self.forward.setEnabled(not self.busy)
@@ -294,6 +348,8 @@ class Window(QMainWindow):
         self.reset_range()
 
     def reset_range(self):
+        self.ranges.clear()
+        self.undo.setEnabled(False)
         if self.sources:
             self.start.setDateTime(utc(min(s["first_ms"] for s in self.sources)))
             self.end.setDateTime(utc(max(s["last_ms"] for s in self.sources)))
@@ -311,6 +367,8 @@ class Window(QMainWindow):
 
     def changed(self):
         self.generation += 1
+        self.timeline.set_interval(*self.filters()[1:3])
+        self.total.setText("Coverage  ·  UTC")
         self.export.setEnabled(False)
         self.debounce.start()
 
@@ -319,16 +377,19 @@ class Window(QMainWindow):
         self.generation += 1
         args = self.filters()
         self.index = max(0, index)
+        self.timeline.set_interval(*args[1:3])
         self.export.setEnabled(False)
         self.count.setText("Loading…")
         if args[1] > args[2]:
-            self.display(([], False))
+            self.display(([], False, []))
             self.message.setText("The start must be at or before the end.")
             return
         self.run(partial(load_page, *args, self.index), self.display, generation=self.generation)
 
     def display(self, result):
-        rows, more = result
+        rows, more, buckets = result
+        self.timeline.populate(buckets)
+        self.total.setText(f"Coverage  ·  {sum(b.count for b in buckets):,} points  ·  UTC")
         self.export.setEnabled(bool(self.sources) and not self.busy)
         self.back.setVisible(self.index > 0)
         self.forward.setVisible(more)
@@ -338,7 +399,7 @@ class Window(QMainWindow):
         segments = len({r["segment_id"] for r in rows})
         conflicts = sum(row["conflict"] for row in rows)
         self.message.setText(f"{segments:,} segments  ·  {conflicts:,} conflicting points  ·  "
-                             "Use Solo to fit a source. Click a cluster and use ‹ › to inspect each point."
+                             "Click a timeline bar, drag a range or scroll to zoom. Right-click to reset."
                              if self.sources else "Ready to import KML, Google JSON or App Usage CSV.")
 
     def import_data(self):
@@ -402,6 +463,8 @@ class Window(QMainWindow):
 
     def inspect(self, hits):
         self.hits, self.hit_index = hits, 0
+        self.timeline.marker = None
+        self.timeline.update()
         for widget in (self.prev, self.next, self.position):
             widget.setVisible(len(hits) > 1)
         if hits:
@@ -412,6 +475,8 @@ class Window(QMainWindow):
     def step(self, delta):
         self.hit_index = (self.hit_index + delta) % len(self.hits)
         row = self.hits[self.hit_index]
+        self.timeline.marker = row["timestamp_ms"]
+        self.timeline.update()
         self.map.selected = row
         self.map.update()
         self.position.setText(f"{self.hit_index + 1} / {len(self.hits)}")

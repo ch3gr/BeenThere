@@ -1,4 +1,12 @@
-# First milestone verification
+# Verification
+
+## Coverage timeline
+
+Verified the offline Windows UI on DISPLAY3 with the existing database. The overview showed three populated bars with 7, 325 and 34 points. Clicking the middle bar focused all 325 KML points. The next recorded day skipped to 2026, Back returned to the KML interval and All time restored 366 points. The database schema stayed at v1.
+
+The suite now has 11 synthetic tests. New coverage includes sparse days and wraparound, UTC midnight and millisecond boundaries, deduplication and conflicting positions, source toggles, multiple map pages, reverse dragging, wheel zoom, inspection markers and range history.
+
+## First milestone
 
 Windows, 2026-12-17. Python 3.12.11, PySide6 Essentials 6.12.1, SQLite 3.49.1.
 
@@ -13,4 +21,4 @@ Windows, 2026-12-17. Python 3.12.11, PySide6 Essentials 6.12.1, SQLite 3.49.1.
 - Checked the actual offline Windows window on DISPLAY3, including the combined overview, a focused KML track, coincident-point inspection, zoom, source selection and a one-point time range. Count markers covered 332 and 34 observations. At the 30-minute threshold there were 15 segments and no simultaneous conflicts. The 3,180 m accuracy record remained in the data.
 - SQLite integrity and foreign-key checks passed. The plain Python example with site packages disabled returned 366 rows. Compared a temporary CSV export against the query by timestamp, position and segment for every row.
 - Eight synthetic tests cover parsing, timezone handling, DST, overlap and conflicts, rollback, renamed imports, device and track boundaries, gaps, export, database reopen after removing input fixtures, actual Qt wheel and drag events, fit, inspection, source toggles and stale requests.
-- Online street tiles were left off during verification to avoid disclosing the viewed area. Real overlapping exports and million-point scale remain untested. No LookAtThis integration was attempted.
+- The user verified online street tiles on Windows. Automated checks stay offline. Real overlapping exports and million-point scale remain untested. No LookAtThis integration was attempted.

@@ -6,6 +6,7 @@ import unittest
 
 from examples.query import milliseconds, query
 from location_history import store
+from location_history.coverage import BUCKETS, DAY_MS, adjacent_day, coverage
 
 
 HEADER = '"Date","Time","Latitude","Longitude","Accuracy(m)"\n'
@@ -107,6 +108,29 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(visible), 3)
         self.assertTrue(all(r["source_id"] == 2 and not r["conflict"] for r in visible))
         self.assertEqual(store.page(self.db, *ALL, [])[0], [])
+        self.assertEqual(sum(b.count for b in coverage(self.db, *ALL, [1, 2])), 4)
+        self.assertEqual(sum(b.count for b in coverage(self.db, *ALL, [2])), 3)
+        self.assertIsNone(coverage(self.db, *ALL, [1, 2])[0].source)
+        self.assertEqual(coverage(self.db, *ALL, []), [])
+
+    def test_coverage_boundaries_and_active_days(self):
+        a = self.google("first.json", location("1969-12-31T23:59:59.999Z"),
+                        location("1970-01-01T00:00:00Z"),
+                        location("1970-01-01T00:00:00Z"),
+                        location("1970-01-01T00:00:00.001Z"))
+        b = self.google("second.json", location("2020-03-01T00:00:00Z"))
+        store.import_files(self.db, [a, b])
+        bins = coverage(self.db, -1, 1, [1, 2])
+        self.assertEqual([(b.index, b.first, b.last, b.count) for b in bins],
+                         [(0, -1, -1, 1), (1, 0, 0, 1), (2, 1, 1, 1)])
+        self.assertEqual(coverage(self.db, 0, 0, [1])[0].count, 1)
+        self.assertEqual(coverage(self.db, 2, 3, [1, 2]), [])
+        later = milliseconds("2020-03-01T00:00:00Z")
+        self.assertEqual(coverage(self.db, -1, later, [1, 2])[-1].index, BUCKETS - 1)
+        self.assertEqual(adjacent_day(self.db, 0, 1, [1, 2], 1), (later, later + DAY_MS - 1))
+        self.assertEqual(adjacent_day(self.db, 0, 1, [1], 1), (-DAY_MS, -1))
+        self.assertEqual(adjacent_day(self.db, -1, -1, [1], -1), (0, DAY_MS - 1))
+        self.assertIsNone(adjacent_day(self.db, 0, 1, [], 1))
 
     def test_gap_and_filtered_export(self):
         path = self.file("b.csv", HEADER + "1/1/20,00:00:00,10,20,8\n"

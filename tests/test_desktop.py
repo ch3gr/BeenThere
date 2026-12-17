@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -100,3 +101,55 @@ class DesktopTests(unittest.TestCase):
         w.focus_source(None)
         self.settle()
         self.assertEqual(len(w.map.rows), 6)
+
+    def test_timeline_focus_back_days_and_selection(self):
+        w = self.window
+        chart = w.timeline
+        original = w.filters()[1:3]
+        self.assertEqual([b.count for b in chart.buckets], [3, 3])
+        pos = QPoint(round(chart.bar_x(chart.buckets[0])), 38)
+        QTest.mouseClick(chart, Qt.LeftButton, pos=pos)
+        self.settle()
+        self.assertEqual(len(w.map.rows), 3)
+        self.assertEqual(w.filters()[1:3], (w.sources[0]["first_ms"], w.sources[0]["last_ms"]))
+        w.browse_day(1)
+        self.settle()
+        self.assertEqual({r["source_id"] for r in w.map.rows}, {2})
+        w.undo.click()
+        self.settle()
+        self.assertEqual({r["source_id"] for r in w.map.rows}, {1})
+        mid, left = QPoint(chart.width() // 2, 25), QPoint(16, 25)
+        QTest.mousePress(chart, Qt.LeftButton, pos=mid)
+        QTest.mouseMove(chart, left)
+        QTest.mouseRelease(chart, Qt.LeftButton, pos=left)
+        self.settle()
+        self.assertEqual(len(w.map.rows), 2)
+        w.inspect([w.map.rows[0]])
+        self.assertEqual(chart.marker, w.sources[0]["first_ms"])
+        QTest.mouseClick(chart, Qt.RightButton, pos=mid)
+        self.settle()
+        self.assertEqual(w.filters()[1:3], original)
+        self.assertIsNone(chart.marker)
+        wheel = QWheelEvent(QPointF(pos), QPointF(chart.mapToGlobal(pos)), QPoint(), QPoint(0, 120),
+                            Qt.NoButton, Qt.NoModifier, Qt.ScrollPhase.ScrollUpdate, False)
+        self.app.sendEvent(chart, wheel)
+        self.settle()
+        self.assertEqual(len(w.map.rows), 3)
+        self.assertLess(chart.span, original[1] - original[0])
+
+    def test_timeline_spans_pages_and_respects_sources(self):
+        w = self.window
+        with patch.object(store, "PAGE_SIZE", 2):
+            w.refresh()
+            self.settle()
+            self.assertEqual(len(w.map.rows), 2)
+            self.assertEqual(sum(b.count for b in w.timeline.buckets), 6)
+            w.forward.click()
+            self.settle()
+            self.assertEqual(sum(b.count for b in w.timeline.buckets), 6)
+            w.focus_source(1)
+            self.settle()
+            self.assertEqual([b.count for b in w.timeline.buckets], [3])
+            w.checks[1].click()
+            self.settle()
+            self.assertEqual(w.timeline.buckets, [])

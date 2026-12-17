@@ -4,13 +4,22 @@ A standalone Windows desktop app for inspecting personal KML, Google JSON and Ap
 
 ## Open the map
 
-Double-click **Location History.cmd** in the project folder. It opens `data\history.sqlite` when present and prefers DISPLAY3, with the primary display as fallback. On a fresh checkout, set up the environment first and use **New** to choose a new database file. **Open** selects an existing Location History database.
+Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location History.cmd`). It opens `data\history.sqlite` when present and prefers DISPLAY3, with the primary display as fallback. On a fresh checkout, set up the environment first and use **New** to choose a new database file. **Open** selects an existing Location History database.
 
 - Choose **Solo** on a source to see its track up close. **Show all** restores every source. The date interval stays in effect until **Reset**.
 - Drag to pan, scroll over a point to zoom, or use **+**, **−** and **Fit visible**. Small-scale count markers use colored arcs to show which sources are present. Zoom in for individual points.
 - Click a point or count marker. Use **‹** and **›** in the bottom panel to inspect nearby or stationary observations. Time is UTC. Accuracy is the reported radius in meters. Red rings flag simultaneous conflicting positions.
 - **From** and **Until** include both endpoints at millisecond precision. **Export CSV** writes the complete selected interval and checked sources to a new file, including all pages. Use a new filename to avoid overwriting originals.
 - **Track lines** toggles connections. **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
+
+## Explore the timeline
+
+The **Coverage** strip under the map shows the entire UTC interval for the checked sources, including points beyond the current map page. The total counts distinct time-position pairs. Each bar covers one of up to 100 equal intervals. Its height uses a logarithmic scale so sparse periods stay visible. A source color means one representative source contributed the points. Navy indicates a mix. Hover for the count and exact first and last times.
+
+- Click a bar to fit its observations, drag horizontally in either direction to select an interval, or scroll over the timeline to zoom. The date fields, map and CSV export follow the selection.
+- **‹ Day** and **Day ›** skip empty UTC days and wrap around. From the full history, **Day ›** starts at the earliest recorded day. From a single day, it advances to the next recorded one.
+- **Back** revisits earlier timeline selections. **All time** or a right-click on the strip restores the database date range. **Show all** restores hidden sources.
+- Click a map point to mark its timestamp with a vertical line on the timeline.
 
 ## Set up and run in PowerShell
 
@@ -75,4 +84,4 @@ The view collapses exact time, latitude and longitude matches. Raw metadata rema
 - `location_history/` contains the Qt-independent importers, SQLite access, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
 - JSON and CSV stream. KML holds one track's elements at a time. The map receives up to 20,000 chronological points per page. **Fit visible** fits the displayed page. Full-resolution export streams every matching row.
 - Segment rebuilding scans the history after imports and gap changes. Source-filtered queries can scan earlier observations. Multi-million-row performance has yet to be measured. The display uses Web Mercator with latitude clipped near ±85.05°. Very close points can overlap. Use inspection to step through them.
-- [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run for the first milestone. Later work includes real overlap resolution, timeline navigation and additional adapters.
+- [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run so far. Later work includes real overlap resolution, source priorities and additional adapters.

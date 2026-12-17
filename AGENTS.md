@@ -2,6 +2,11 @@
 
 Read README.md and PROJECT_SPEC.md first. The handoff is an unchanged historical record. Keep implementation notes and checks in README.md and VERIFICATION.md.
 
+## Finish every iteration
+
+- Verify the work and commit your changes locally in Git on every iteration. Stage only the intended changes and leave unrelated user edits alone.
+- Once the commit and final checks are complete, play one audible completion sound before reporting back. On Windows use `[System.Media.SoundPlayer]::new('C:\Windows\Media\Windows Notify.wav').PlaySync()` in the user's desktop session.
+
 ## Boundaries
 
 - This repository is a standalone Python/PySide6 project. Do not edit LookAtThis, open its catalog, add runtime dependencies on its paths, or implement an integration without a new request.
@@ -15,6 +20,7 @@ Read README.md and PROJECT_SPEC.md first. The handoff is an unchanged historical
 - `location_history/store.py` owns SQLite transactions, import fingerprints, source provenance, track segments, paging and export. Keep the processing package free of Qt. Maintain the v1 track view or supply an explicit migration and document interface changes.
 - Preserve all valid observations, unknown accuracy, track boundaries and conflicting records. Never interpolate in storage. Any future matching threshold must be independent of drawing gaps.
 - `desktop/window.py` runs I/O, SQL and track preparation on workers with separate connections. Discard stale requests. `desktop/map.py` draws the overlay and handles selection. `desktop/basemap.py` owns projection, Natural Earth assets and optional tile requests.
+- `location_history/coverage.py` computes deduplicated coverage across the full filtered interval and finds adjacent recorded days. `desktop/timeline.py` renders the bars and sends range selections to the same UTC controls as the map and export.
 - `main.py` is the entry point. The Windows launcher opens the local sample database when present. Keep the database user-selectable.
 
 ## Verification
