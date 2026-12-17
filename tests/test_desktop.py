@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from desktop.window import Window, utc
+from desktop.consolidate import ConsolidateDialog
 from desktop.review import ReviewDialog, SourceDialog
 from desktop.timezone import ZoneDialog, system_zone
 from zoneinfo import available_timezones
@@ -142,6 +143,70 @@ class DesktopTests(unittest.TestCase):
             self.assertIsNot(w.cache.index, first_index)
             self.assertEqual(len(w.map.scene.x), 5)
             self.assertEqual(sum(b.count for b in w.timeline.buckets), 5)
+
+    def test_consolidation_preview_and_export(self):
+        w = self.window
+        before = store.summary(w.path)
+        w.settings = QSettings(str(w.path.parent / "private.ini"), QSettings.IniFormat)
+        dialog = ConsolidateDialog(w)
+        dialog.show()
+        self.settle()
+        self.assertEqual(len(dialog.result.selection.rows), 6)
+        self.assertEqual(dialog.priority(), (1, 2))
+        dialog.move_source(1)
+        self.assertFalse(dialog.output.isEnabled())
+        dialog.build.click()
+        self.settle()
+        self.assertEqual(dialog.result.selection.filters[0], (2, 1))
+        self.assertTrue(dialog.output.isEnabled())
+        dialog.category.setCurrentText("Trips")
+        self.assertEqual(dialog.table.rowCount(), 2)
+        dialog.table.selectRow(0)
+        self.assertTrue(dialog.open_range.isEnabled())
+        self.assertEqual(len(dialog.map.rows), 3)
+        dialog.step.setValue(30)
+        output = w.path.parent / "preview.csv"
+        with patch("desktop.consolidate.QFileDialog.getSaveFileName", return_value=(str(output), "")), \
+                patch("desktop.consolidate.confirm", return_value=True) as ask:
+            dialog.choose_output()
+            self.settle()
+            self.assertIn("10 rows", ask.call_args.args[2])
+        data = output.read_text(encoding="utf-8")
+        self.assertEqual(len(data.splitlines()), 11)
+        self.assertIn("interpolated", data)
+        dialog.open_range.click()
+        self.settle()
+        self.assertEqual(len(w.map.rows), 3)
+        self.assertEqual(store.summary(w.path), before)
+        reopened = ConsolidateDialog(w)
+        self.settle()
+        self.assertEqual(reopened.priority(), (2, 1))
+        reopened.close()
+
+    def test_escape_during_consolidation(self):
+        from location_history.operation import checkpoint
+
+        def wait_for_cancel(*args):
+            for _ in range(500):
+                time.sleep(.005)
+                checkpoint()
+            raise AssertionError("Cancellation timed out")
+
+        with patch("desktop.consolidate.prepare", wait_for_cancel), \
+                patch("desktop.window.QMessageBox.warning") as warning:
+            dialog = ConsolidateDialog(self.window)
+            dialog.setModal(True)
+            dialog.show()
+            self.app.processEvents()
+            QTest.keyClick(dialog, Qt.Key_Escape)
+            self.settle()
+            warning.assert_not_called()
+        self.assertIn("Cancelled", dialog.message.text())
+        self.assertFalse(dialog.output.isEnabled())
+        dialog.build.click()
+        self.settle()
+        self.assertTrue(dialog.output.isEnabled())
+        dialog.close()
 
     def test_map_navigation_and_inspection(self):
         w = self.window

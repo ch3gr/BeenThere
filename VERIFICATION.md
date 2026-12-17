@@ -1,5 +1,11 @@
 # Verification
 
+## Consolidation
+
+On DISPLAY3 the read-only preview covered 1,217,708 eligible fixes across three sources. The default 30-second tolerance retained all of them. A one-hour test window set aside one fix. The comparison map showed both positions and reversing priority changed the preferred source. Also checked trip selection and Esc cancellation in the modal preview. The wider window was a test of the controls. The data did not provide a dense overlapping trip for validating the matching policy.
+
+The 45-test suite passed, including synthetic overlaps, simultaneous conflicts, exclusions, source order persistence, stationary clusters, stop and trip boundaries, interpolation and cancellation. The desktop export test confirmed a 10-row resampled CSV across two trips while only one trip was focused. Export checks used temporary synthetic data. Detected activities have not been compared against a manually labeled journey.
+
 ## Large histories
 
 On Windows, tested a personal database with 1,217,708 distinct points using read-only queries. Checked all 100 timeline bins, the total segment and conflict counts, all 40,000 point records from playback pages 1 and 60, and a final 24-hour interval with a 1,000 m limit against the original SQLite queries. The map overview covered every point. Verified cluster zoom, panning to a detailed viewport and cross-page selection on DISPLAY3. Synthetic tests also cover filtered duplicates, exclusions, conflict flags, cache invalidation and nearby points across pages.

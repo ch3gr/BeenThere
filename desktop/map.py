@@ -89,7 +89,7 @@ class Map(QWidget):
             self.redraw.start()
 
     def fit(self):
-        if self.rows:
+        if self.rows or self.scene:
             if self.scene:
                 west, east, north, south = self.scene.bounds
             else:
@@ -364,7 +364,7 @@ class Map(QWidget):
             p.setBrush(QColor("#42dbc0"))
             p.setPen(Qt.NoPen)
             p.drawEllipse(pos, 5, 5)
-        if not self.rows:
+        if not self.rows and not self.scene:
             p.setPen(QColor("#344b5c"))
             p.drawText(self.rect(), Qt.AlignCenter, "No points in view")
 

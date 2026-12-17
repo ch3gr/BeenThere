@@ -46,6 +46,19 @@ The map and **Coverage** strip show the entire UTC interval for the checked sour
 - **Review → Jumps** estimates great-circle speed between consecutive fixes within one segment. Adjust the default 250 km/h threshold to suit the journey. Flags are suggestions and do not alter the track. **Conflicts** shows distinct positions recorded at the same millisecond. Both reports respect the current filters.
 - **Overlaps** compares source date spans across the database. A shared interval alone does not establish that both devices recorded the same trip. **Show on map** selects the two sources and the common time range, clearing the accuracy limit. **Excluded** is also database-wide so hidden points remain recoverable.
 
+## Consolidate history
+
+Choose sources and a UTC interval on the main map, then click **Consolidate**. The offline preview respects the accuracy filter and manual exclusions. It leaves the imported records, public SQLite track and main window export unchanged.
+
+1. Put the most trusted source first by dragging or using the arrows. The initial order follows import order. The app remembers the last successfully previewed order locally for each set of source files.
+2. Set **Match within** and click **Build preview**. Each lower-priority fix is set aside if a retained higher-priority fix is within the time window in either direction. The default is 30 seconds. Set it to zero for exact timestamps. Distance is reported for review and does not determine the winner. Repeated identical fixes in one source count separately as repeats.
+3. Choose **Overlaps** in the table to inspect the nearest preferred fix and the alternative. Review large separations before exporting. A wide time window can hide genuine movement. Select an activity to focus its route, **Full preview** to zoom out or **View original interval** to return to the original observations on the main map.
+4. Choose **Track**, **Activities** or **Overlaps** under **Export preview**. Give the CSV a new filename. Each export covers the full preview interval across all table pages. Press **Esc** to stop a build or export.
+
+The default stop requires at least three fixes within 100 m of the first over at least 10 minutes. A **Cluster** stays within the radius with too little evidence for a stop. A **Point** is isolated. Trips share endpoints with adjoining stops. These are estimates based on recorded positions. GPS noise can inflate path lengths and sparse recording can miss stops. The default maximum gap is 30 minutes, capped by the database drawing limit. Source, device and track changes, conflicts, fully excluded timestamps and longitude jumps over 180° also break the path.
+
+Track CSVs default to **Original fixes**. Set **Sample every** to a positive number of seconds to export regular samples. Each continuous run starts at its first fix and retains its last fix even between ticks. Intermediate off-grid fixes are omitted. Gaps over **Max interpolation** (default 300 seconds) start a new run. Estimates use linear interpolation between adjacent fixes within a segment and include both observation IDs. The `sample_kind` column distinguishes `observed` from `interpolated`. The app shows the expected row count before writing. Activity detection always uses recorded fixes.
+
 ## Set up and run in PowerShell
 
 Run from the repository root. This workspace already has a local `.venv`. The development machine had Python 3.13.14, 3.12.11 and 3.10.17 installed. The app was tested on 64-bit CPython 3.12.11. The pinned dependencies include Qt Essentials, NumPy for large views, a streaming JSON reader, a defensive XML reader and IANA timezone data.
@@ -123,4 +136,4 @@ The view collapses exact time, latitude and longitude matches. Raw metadata rema
 - `location_history/` contains the Qt-independent importers, SQLite access, source management, quality reports, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, playback, review dialogs, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
 - JSON and CSV stream. KML holds one track's elements at a time. Full-resolution export streams every matching row. Imports, exclusions and gap changes rebuild segments. Filtered exports and reports may still scan earlier observations.
 - The display uses Web Mercator with latitude clipped near ±85.05°. The desktop index keeps double precision coordinates and millisecond times. SQLite retains full metadata, and the standalone query example still requires only the Python standard library.
-- [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run so far. Later work includes real overlap resolution, source priorities and additional adapters.
+- [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run so far.

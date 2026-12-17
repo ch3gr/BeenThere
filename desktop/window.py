@@ -122,9 +122,10 @@ class Window(QMainWindow):
         self.new = button("New", lambda: self.choose(True))
         self.open = button("Open", lambda: self.choose(False))
         self.review = button("Review", lambda: self.dialog(ReviewDialog))
+        self.consolidate = button("Consolidate", self.consolidation_dialog)
         self.export = button("Export CSV", self.export_data)
         self.add = button("+  Import", self.import_data, "primary")
-        for control in (self.new, self.open, self.review, self.export, self.add):
+        for control in (self.new, self.open, self.review, self.consolidate, self.export, self.add):
             top.addWidget(control)
         root.addWidget(header)
         body = line(None, 0)
@@ -392,6 +393,7 @@ class Window(QMainWindow):
         self.open.setEnabled(not self.busy)
         self.add.setEnabled(bool(self.path) and not self.busy)
         self.review.setEnabled(bool(self.sources) and not self.busy)
+        self.consolidate.setEnabled(bool(self.sources) and not self.busy)
         self.omit.setEnabled(not self.busy)
         self.playback.setEnabled(not self.busy)
         self.sidebar.setEnabled(bool(self.sources) and not self.busy)
@@ -670,6 +672,14 @@ class Window(QMainWindow):
         dialog = cls(self, *args)
         dialog.exec()
         dialog.deleteLater()
+
+    def consolidation_dialog(self):
+        from .consolidate import ConsolidateDialog
+        _, start, end, ids = self.filters()
+        if not ids or start > end:
+            QMessageBox.warning(self, "Consolidate", "Choose sources and a valid UTC time range.")
+            return
+        self.dialog(ConsolidateDialog)
 
     def edit_source(self, source, replacement, zone):
         path = self.path
