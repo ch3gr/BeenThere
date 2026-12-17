@@ -67,7 +67,13 @@ If using a regular Python 3.12 installation with pip, replace the two uv command
 | Google JSON | Stream `locations`. Use the location's own ISO timestamp, E7 coordinates, source, device tag and optional accuracy and altitude. |
 | App Usage CSV | Quoted Date, Time, Latitude, Longitude, Accuracy(m). Use M/D/YY and 24-hour time. Ignore descriptive footer rows. |
 
-Enter the timezone for each batch containing CSV files. Use an IANA name such as `Europe/Athens` or a fixed offset such as `+02:00`. Import batches with different zones separately. Ambiguous and nonexistent local times are rejected with a warning. A previously imported CSV cannot silently be reassigned to another zone.
+For CSV import and replacement, the searchable timezone menu preselects the computer's current timezone. Confirm it or choose the zone where the timestamps were recorded. Type a city name to search all installed IANA zones, select a fixed offset or type one such as `+02:00`. If Windows has no matching IANA name, the dialog offers the current fixed offset. Use a named zone for historical daylight-saving rules. Import files with different zones separately. Ambiguous and nonexistent times are rejected with a warning. Existing imports retain their timezone decisions.
+
+### Stop an operation
+
+Press **Esc** in the app or use **Cancel · Esc** in the status bar during an import, export, database edit or view query. The status shows the file being checked, record counts during large imports and track rebuilding. Cancellation rolls back the entire pending batch. Wait for the cancellation message before retrying. Cleanup of a large transaction may take time. A write that has entered its final commit can no longer be cancelled.
+
+Esc also pauses playback, closes a report and cancels its query, or stops pending street tile requests by switching back to offline mode. If you cancel a map query, choose **Reload view** or change the filters. Cancelled exports remove the incomplete new CSV. The shortcut acts within this running version of the app.
 
 By default the map uses a coordinate grid and bundled [Natural Earth](https://www.naturalearthdata.com/) land and populated places. These are generalized shapes and labels for orientation. The [public domain](https://www.naturalearthdata.com/about/terms-of-use/) assets under `desktop/assets` are gzipped polygon rings and city records derived from the [1:50m GeoJSON files](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson). Street detail requires selecting **Street map** and confirming the prompt.
 

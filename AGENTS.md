@@ -16,7 +16,8 @@ Read README.md and PROJECT_SPEC.md first. The handoff is an unchanged historical
 
 ## Code map
 
-- `location_history/readers.py` normalizes supported records and handles explicit CSV timezones. Never guess a timezone from the machine or a date from a filename.
+- `location_history/readers.py` normalizes supported records and handles explicit CSV timezones. The searchable `desktop/timezone.py` prompt preselects the system zone for confirmation. Never silently assign a timezone or infer dates from filenames.
+- `location_history/operation.py` scopes cancellation to each worker. Keep long operations interruptible, roll back pending writes, and close the cancellation window before committing. Esc must stop an active import without leaving partial data. Test with disposable databases.
 - `location_history/store.py` owns SQLite transactions, import fingerprints, source provenance, track segments, paging and export. Keep the processing package free of Qt. Maintain the v1 track view or supply an explicit migration and document interface changes.
 - Preserve all valid observations, unknown accuracy, track boundaries and conflicting records. Never interpolate in storage. Any future matching threshold must be independent of drawing gaps.
 - `desktop/window.py` runs I/O, SQL and track preparation on workers with separate connections. Discard stale requests. `desktop/map.py` draws the overlay and handles selection. `desktop/basemap.py` owns projection, Natural Earth assets and optional tile requests.

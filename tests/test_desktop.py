@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QApplication
 
 from desktop.window import Window, utc
 from desktop.review import ReviewDialog, SourceDialog
+from desktop.timezone import ZoneDialog, system_zone
+from zoneinfo import available_timezones
 from location_history import store
 
 
@@ -56,6 +58,65 @@ class DesktopTests(unittest.TestCase):
         self.window.show()
         self.window.open_path(db)
         self.settle()
+
+    def test_timezone_choices_and_validation(self):
+        zone = ZoneDialog(self.window)
+        zone.show()
+        self.assertEqual(zone.combo.currentText(), system_zone())
+        items = {zone.combo.itemText(i) for i in range(zone.combo.count())}
+        self.assertTrue(available_timezones().issubset(items))
+        self.assertIn("+05:45", items)
+        zone.combo.setEditText("Invalid/Zone")
+        zone.accept()
+        self.assertTrue(zone.isVisible())
+        zone.combo.setEditText("europe/athens")
+        zone.accept()
+        self.assertEqual(zone.zone, "Europe/Athens")
+        zone = ZoneDialog(self.window)
+        zone.combo.setEditText("-03:17")
+        zone.accept()
+        self.assertEqual(zone.zone, "-03:17")
+
+    def test_escape_during_large_multi_file_import(self):
+        w = self.window
+        header = "Date,Time,Latitude,Longitude,Accuracy(m)\n"
+        small = w.path.parent / "small.csv"
+        small.write_text(header + "1/1/24,12:10:00,11,22,10\n")
+        large = w.path.parent / "large.csv"
+        large.write_text(header + "1/2/24,12:10:00,11,22,10\n" * 100_000)
+        names = [str(small), str(large)]
+        before = store.summary(w.path)
+        with patch("desktop.window.QFileDialog.getOpenFileNames", return_value=(names, "")), \
+                patch("desktop.window.csv_zone", return_value=("UTC", True)):
+            w.import_data()
+        deadline = time.monotonic() + 10
+        while "records" not in w.message.text():
+            self.app.processEvents()
+            time.sleep(.005)
+            self.assertLess(time.monotonic(), deadline, w.message.text())
+        self.assertTrue(w.busy)
+        self.assertTrue(w.cancel_button.isVisible())
+        QTest.keyClick(w, Qt.Key_Escape)
+        self.settle()
+        self.assertIn("Cancelled", w.message.text())
+        self.assertFalse(w.busy)
+        self.assertTrue(w.add.isEnabled())
+        self.assertEqual(store.summary(w.path), before)
+        self.assertEqual(len(w.map.rows), 6)
+        self.assertEqual(store.import_files(w.path, [small], "UTC"), 1)
+
+    def test_escape_stops_playback_and_pending_filter(self):
+        w = self.window
+        w.playback.play.click()
+        QTest.keyClick(w.playback.play, Qt.Key_Escape)
+        self.assertFalse(w.playback.timer.isActive())
+        w.accuracy.setValue(6)
+        QTest.keyClick(w, Qt.Key_Escape)
+        self.settle()
+        self.assertTrue(w.retry.isVisible())
+        w.retry.click()
+        self.settle()
+        self.assertEqual(len(w.map.rows), 4)
 
     def test_map_navigation_and_inspection(self):
         w = self.window

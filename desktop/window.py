@@ -4,12 +4,14 @@ import json
 
 from PySide6.QtCore import (QDateTime, QObject, QPointF, QRunnable, Qt, QThreadPool, QTimer, QTimeZone,
                             Signal, Slot)
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFrame,
                                QHBoxLayout, QLabel, QMainWindow,
                                QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from location_history import management, store
+from location_history.operation import Cancelled, Operation
 from location_history.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
 from .map import Map, color
@@ -56,18 +58,25 @@ def line(parent, spacing=8, margins=(0, 0, 0, 0)):
 
 class Results(QObject):
     done = Signal(int, object, object)
+    progress = Signal(int, str)
 
 
 class Task(QRunnable):
     def __init__(self, signals, key, work):
         super().__init__()
         self.signals, self.key, self.work = signals, key, work
+        self.operation = Operation(lambda text: signals.progress.emit(key, text))
 
     def run(self):
         try:
-            result = self.work()
+            with self.operation.active():
+                result = self.work()
+                self.operation.finish()
         except Exception as error:
-            self.signals.done.emit(self.key, None, str(error) or type(error).__name__)
+            if isinstance(error, Cancelled) or self.operation.cancelled.is_set():
+                self.signals.done.emit(self.key, None, Cancelled)
+            else:
+                self.signals.done.emit(self.key, None, str(error) or type(error).__name__)
         else:
             self.signals.done.emit(self.key, result, None)
 
@@ -87,6 +96,9 @@ class Window(QMainWindow):
         self.pool.setMaxThreadCount(2)
         self.results = Results(self)
         self.results.done.connect(self.completed)
+        self.results.progress.connect(self.progress)
+        self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self.escape.activated.connect(self.cancel_active)
         self.serial = self.generation = self.index = 0
         self.busy = False
         self.debounce = QTimer(self, singleShot=True, interval=200)
@@ -145,7 +157,15 @@ class Window(QMainWindow):
         self.map.inspected.connect(self.inspect)
         self.message = label("Open a database or create one to import KML, JSON and App Usage CSV.", "status")
         self.message.setWordWrap(True)
-        root.addWidget(self.message)
+        status = line(None, 0)
+        status.addWidget(self.message, 1)
+        self.cancel_button = button("Cancel  ·  Esc", self.cancel_active)
+        self.cancel_button.hide()
+        status.addWidget(self.cancel_button)
+        self.retry = button("Reload view", self.refresh)
+        self.retry.hide()
+        status.addWidget(self.retry)
+        root.addLayout(status)
         if settings is not None:
             self.lines.setChecked(settings.value("lines", True, type=bool))
             self.playback.speed.setCurrentIndex(settings.value("rate", 1, type=int))
@@ -276,21 +296,77 @@ class Window(QMainWindow):
         if lock:
             self.playback.stop()
             self.busy = True
-            self.generation += 1
+            self.invalidate_view()
             self.debounce.stop()
             self.enable_controls()
         self.serial += 1
-        self.jobs[self.serial] = callback, generation, lock
-        self.pool.start(Task(self.results, self.serial, work))
+        task = Task(self.results, self.serial, work)
+        self.jobs[self.serial] = callback, generation, lock, task.operation
+        if lock or generation is not None:
+            self.cancel_button.show()
+            self.cancel_button.setEnabled(True)
+        self.pool.start(task)
+        return task.operation
+
+    @Slot(int, str)
+    def progress(self, key, text):
+        job = self.jobs.get(key)
+        if job and job[2] and not job[3].cancelled.is_set():
+            self.message.setText(text)
+
+    def invalidate_view(self):
+        self.generation += 1
+        for _, generation, _, operation in self.jobs.values():
+            if generation is not None:
+                operation.cancel()
+
+    def cancel_active(self):
+        self.playback.stop()
+        if self.map.tiles and self.map.tiles.pending:
+            self.online.setChecked(False)
+        requested = False
+        for _, generation, lock, operation in self.jobs.values():
+            if lock or generation == self.generation:
+                requested |= operation.cancel()
+        if self.debounce.isActive():
+            self.debounce.stop()
+            self.cancelled_view()
+        elif requested:
+            self.cancel_button.setEnabled(False)
+            self.message.setText("Cancelling… Please wait for cleanup.")
+
+    def cancelled_view(self):
+        # A previous page may belong to a different database or set of filters.
+        self.restore_view = None
+        self.display(([], False, []))
+        self.export.setEnabled(False)
+        self.count.setText("View cancelled")
+        self.retry.show()
+        self.message.setText("View cancelled. Reload or change filters to try again.")
 
     @Slot(int, object, object)
     def completed(self, key, result, error):
-        callback, generation, lock = self.jobs.pop(key)
+        callback, generation, lock, _ = self.jobs.pop(key)
+        if not any(j[2] or j[1] is not None for j in self.jobs.values()):
+            self.cancel_button.hide()
         if generation is not None and generation != self.generation:
             return
         if lock:
             self.busy = False
             self.enable_controls()
+        if error is Cancelled:
+            if not lock and generation is None:
+                # The report dialog closed or switched to a different report.
+                return
+            if lock:
+                if self.path:
+                    self.gap.setValue(self.saved_gap)
+                self.message.setText("Cancelled. No changes were saved.")
+            else:
+                self.message.setText("Cancelled.")
+            if self.timeline.loading:
+                self.cancelled_view()
+            return
         if error:
             self.message.setText(error)
             QMessageBox.warning(self, "Location History", error)
@@ -307,6 +383,7 @@ class Window(QMainWindow):
         self.omit.setEnabled(not self.busy)
         self.playback.setEnabled(not self.busy)
         self.sidebar.setEnabled(bool(self.sources) and not self.busy)
+        self.retry.setEnabled(not self.busy)
         self.navigation.setVisible(bool(self.sources))
         self.timeline.setVisible(bool(self.sources))
         self.navigation.setEnabled(not self.busy)
@@ -343,6 +420,7 @@ class Window(QMainWindow):
         self.filename.setText(self.filename.fontMetrics().elidedText(path.name, Qt.ElideMiddle, 220))
         self.filename.setToolTip(str(path))
         self.sources, gap = result
+        self.saved_gap = gap
         saved = self.saved_view() if restore else None
         self.restore_view = saved
         self.accuracy.setValue(saved["accuracy"] if saved else 0)
@@ -416,7 +494,7 @@ class Window(QMainWindow):
                 [sid for sid, check in self.checks.items() if check.isChecked()])
 
     def changed(self):
-        self.generation += 1
+        self.invalidate_view()
         self.playback.stop()
         self.playback.setEnabled(False)
         self.omit.setEnabled(False)
@@ -426,11 +504,13 @@ class Window(QMainWindow):
         self.debounce.start()
 
     def refresh(self, index=0, *, playback=None, focus=None):
+        self.retry.hide()
+        self.message.setText("Loading map and timeline…")
         self.debounce.stop()
         self.playback.stop()
         self.playback.setEnabled(False)
         self.omit.setEnabled(False)
-        self.generation += 1
+        self.invalidate_view()
         args = self.filters()
         self.index = max(0, index)
         self.timeline.set_interval(*args[1:3])
@@ -505,7 +585,11 @@ class Window(QMainWindow):
 
     def change_gap(self):
         self.message.setText("Updating segments…")
-        self.run(partial(store.set_gap, self.path, self.gap.value()), lambda _: self.refresh(), lock=True)
+        gap = self.gap.value()
+        def applied(_):
+            self.saved_gap = gap
+            self.refresh()
+        self.run(partial(store.set_gap, self.path, gap), applied, lock=True)
 
     def export_data(self):
         path, start, end, ids = self.filters()
@@ -646,12 +730,14 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         if self.busy:
-            self.message.setText("Please wait for the database operation to finish before closing.")
+            self.message.setText("Press Esc to cancel the operation before closing.")
             event.ignore()
         else:
             self.playback.stop()
             self.save_preferences()
             self.debounce.stop()
+            for _, _, _, operation in self.jobs.values():
+                operation.cancel()
             self.pool.clear()
             self.pool.waitForDone()
             event.accept()

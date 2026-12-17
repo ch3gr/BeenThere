@@ -1,5 +1,11 @@
 # Verification
 
+## Import timezone and cancellation
+
+Verified the Windows dialog on DISPLAY3 with Europe/Bucharest preselected. The installed catalog listed 598 named zones and 105 suggested fixed offsets. The prompt requires confirmation. Tested Esc after the status bar reached 5,000 records in the second file of a synthetic batch with a 100,000-row CSV. Neither file remained in the disposable database, and a subsequent import succeeded. The existing personal database was not used for cancellation tests.
+
+Additional tests cover invalid and custom timezone choices, cancellation during SQLite execution, source replacement and CSV export, late cancellation after commit, playback and filter reload.
+
 ## Source management, quality and playback
 
 Verified the offline Windows window on DISPLAY3 against the existing database using read-only queries. Playback moved the selected point and highlighted the KML segment. The 1,000 m limit reduced the count from 366 to 365, retaining observations without reported accuracy. Checked source details and all four review categories. The original samples do not test overlapping histories.

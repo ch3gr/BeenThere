@@ -10,6 +10,8 @@ from PySide6.QtCore import QPointF, QRectF, QStandardPaths, QUrl, Qt
 from PySide6.QtGui import QColor, QImage, QPainterPath, QPolygonF
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkRequest
 
+from location_history.operation import checkpoint
+
 
 def project(lat, lon):
     lat = min(85.05112878, max(-85.05112878, lat))
@@ -22,6 +24,7 @@ def unproject(x, y):
 
 def prepare(rows):
     for row in rows:
+        checkpoint()
         row["xy"] = project(row["latitude"], row["longitude"])
     return rows
 
@@ -33,6 +36,7 @@ def load_world():
 
     land = []
     for polygon in read("land"):
+        checkpoint()
         path = QPainterPath()
         for ring in polygon:
             path.addPolygon(QPolygonF([QPointF(*project(lat, lon)) for lon, lat in ring]))

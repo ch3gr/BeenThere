@@ -5,21 +5,23 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QHBoxLayout, QHeaderView, QLabel,
                                QMessageBox, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
 from location_history import management
 from .timeline import format_utc
+from .timezone import ZoneDialog
 
 
 def csv_zone(parent, names):
     if not any(Path(name).suffix.lower() == ".csv" for name in names):
         return None, True
-    zone, ok = QInputDialog.getText(parent, "App Usage timezone",
-        "Timezone for the selected CSV files (e.g. Europe/Athens or +02:00)\n"
-        "Ambiguous or nonexistent times will be rejected and reported.")
-    return zone.strip(), ok
+    dialog = ZoneDialog(parent)
+    ok = dialog.exec() == QDialog.Accepted
+    zone = dialog.zone if ok else None
+    dialog.deleteLater()
+    return zone, ok
 
 
 def confirm(parent, title, text):
@@ -37,6 +39,7 @@ class ReportDialog(QDialog):
         self.setWindowTitle(title)
         self.resize(820, 490)
         self.page = self.request = 0
+        self.operation = None
         self.entries = []
         layout = QVBoxLayout(self)
         self.tools = QHBoxLayout()
@@ -80,10 +83,14 @@ class ReportDialog(QDialog):
             if request == self.request:
                 self.show_result(result)
 
-        self.window.run(work, received)
+        if self.operation:
+            self.operation.cancel()
+        self.operation = self.window.run(work, received)
 
     def done(self, result):
         self.request += 1
+        if self.operation:
+            self.operation.cancel()
         super().done(result)
 
     def fill(self, entries, more, headers, cells):

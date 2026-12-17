@@ -2,13 +2,16 @@
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import astuple
-from hashlib import file_digest
+from hashlib import sha256
+from io import BufferedReader, FileIO, TextIOWrapper
 from itertools import groupby, islice
 from pathlib import Path
 import csv
 import json
 import sqlite3
+from time import monotonic
 
+from .operation import checkpoint, current, finish
 from .readers import READERS, Rejection, parse_zone
 
 APP_ID = 0x4C484953
@@ -61,9 +64,13 @@ def create(path):
 
 @contextmanager
 def connect(path, *, write=False, initialize=False):
+    checkpoint()
     uri = Path(path).resolve().as_uri() + ("?mode=rw" if write else "?mode=ro")
-    db = sqlite3.connect(uri, uri=True, timeout=15)
+    operation = current()
+    db = sqlite3.connect(uri, uri=True, timeout=0.15 if operation else 15)
     try:
+        if operation:
+            db.set_progress_handler(operation.cancelled.is_set, 1000)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA trusted_schema=OFF")
@@ -72,8 +79,30 @@ def connect(path, *, write=False, initialize=False):
                     db.execute("PRAGMA user_version").fetchone()[0] != VERSION):
                 raise ValueError("Choose a Location History v1 database.")
         with db:
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            yield db
+            deadline = monotonic() + 15
+            while True:
+                checkpoint()
+                try:
+                    db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                    break
+                except sqlite3.OperationalError as error:
+                    if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or monotonic() >= deadline:
+                        raise
+            try:
+                yield db
+                if write:
+                    checkpoint("Saving changes…")
+                    finish()
+                else:
+                    checkpoint()
+            finally:
+                # Never interrupt cleanup or the final commit/rollback.
+                db.set_progress_handler(None, 0)
+                if write and db.in_transaction:
+                    db.execute("PRAGMA busy_timeout=15000")
+    except sqlite3.OperationalError:
+        checkpoint()
+        raise
     finally:
         db.close()
 
@@ -114,6 +143,18 @@ def visible_sql(db, max_accuracy=None):
     return " AND ".join(rules) or "1"
 
 
+class _InputFile(FileIO):
+    """Also check at buffer boundaries while a parser is waiting for its first row."""
+    def readinto(self, buffer):
+        checkpoint()
+        return super().readinto(buffer)
+
+
+def _input_stream(path, is_csv):
+    stream = BufferedReader(_InputFile(path, "rb"))
+    return TextIOWrapper(stream, encoding="utf-8-sig", newline="") if is_csv else stream
+
+
 def _import(db, path, timezone):
     ext = path.suffix.lower()
     if ext not in READERS:
@@ -121,8 +162,13 @@ def _import(db, path, timezone):
     is_csv = ext == ".csv"
     zone = parse_zone(timezone) if is_csv else None
     decision = timezone if is_csv else "Embedded offset"
+    checkpoint(f"Checking {path.name}…")
+    fingerprint = sha256()
     with path.open("rb") as stream:
-        digest = file_digest(stream, "sha256").hexdigest()
+        while chunk := stream.read(1024 * 1024):
+            checkpoint()
+            fingerprint.update(chunk)
+    digest = fingerprint.hexdigest()
     found = db.execute("SELECT zone FROM sources WHERE sha256=?", (digest,)).fetchone()
     if found:
         if found[0] != decision:
@@ -134,9 +180,10 @@ def _import(db, path, timezone):
     warnings = Counter()
     accepted = duplicate = rejected = 0
     first = last = None
-    options = dict(mode="r", encoding="utf-8-sig", newline="") if is_csv else dict(mode="rb")
-    with path.open(**options) as stream:
+    checkpoint(f"Importing {path.name}…")
+    with _input_stream(path, is_csv) as stream:
         for index, row in enumerate(READERS[ext](stream, zone), 1):
+            checkpoint(f"Importing {path.name} · {index:,} records" if index % 5000 == 0 else None)
             if isinstance(row, Rejection):
                 db.execute("INSERT INTO rejected_rows VALUES(?,?,?,?)",
                            (sid, index, row.reason, row.raw))
@@ -178,6 +225,7 @@ def _derive(db, ids=None, max_accuracy=None):
     previous = None
     segment = 0
     for t, simultaneous in groupby(rows, key=lambda row: row["timestamp_ms"]):
+        checkpoint()
         positions = {}
         for row in simultaneous:
             if not row["eligible"]:
@@ -199,6 +247,7 @@ def _derive(db, ids=None, max_accuracy=None):
 
 
 def _rebuild(db):
+    checkpoint("Rebuilding track segments…")
     db.execute("DELETE FROM segments")
     db.executemany("INSERT INTO segments VALUES (?,?,?,?)",
                    ((row["id"], segment, conflict, ids)
@@ -250,10 +299,18 @@ def page(path, start, end, ids=None, index=0, max_accuracy=None):
 
 def export_csv(path, output, start, end, ids=None, max_accuracy=None):
     count = 0
-    with connect(path) as db, Path(output).open("x", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(COLUMNS)
-        for row in _rows(db, start, end, ids, max_accuracy):
-            writer.writerow([row[key] for key in COLUMNS])
-            count += 1
+    output = Path(output)
+    stream = output.open("x", encoding="utf-8", newline="")
+    try:
+        with stream, connect(path) as db:
+            writer = csv.writer(stream)
+            writer.writerow(COLUMNS)
+            for row in _rows(db, start, end, ids, max_accuracy):
+                checkpoint()
+                writer.writerow([row[key] for key in COLUMNS])
+                count += 1
+        finish()
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
     return count
