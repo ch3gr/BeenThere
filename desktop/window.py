@@ -147,7 +147,7 @@ class Window(QMainWindow):
         for b in (self.back, self.forward):
             bar.addWidget(b)
             b.hide()
-        self.lines = QCheckBox("Track lines")
+        self.lines = QCheckBox("Trail lines")
         self.lines.setChecked(True)
         self.lines.toggled.connect(self.toggle_lines)
         bar.addWidget(self.lines)
@@ -794,9 +794,9 @@ class Window(QMainWindow):
     def exclude_selected(self):
         self.playback.stop()
         row = self.map.selected
-        if row and confirm(self, "Exclude from track",
+        if row and confirm(self, "Exclude from trail",
                            f"Exclude the position at {stamp(row['timestamp_ms'])} UTC and its "
-                           "exact matches from the track and exports?\n\n"
+                           "exact matches from the trail and exports?\n\n"
                            "Original observations are retained. Restore it in Review → Excluded."):
             self.exclude(row, True)
 

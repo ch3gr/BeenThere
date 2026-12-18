@@ -35,6 +35,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_application_labels(self):
         self.assertEqual(self.window.windowTitle(), "BeenThere")
+        self.assertEqual(self.window.lines.text(), "Trail lines")
 
     def test_branding_and_database_actions(self):
         w = self.window

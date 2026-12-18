@@ -1,5 +1,9 @@
 # Verification
 
+## Trail labels
+
+The desktop uses Trail for map lines, exclusions and exports. The export API still accepts Track and SQLite still exposes the v1 track view. All 64 synthetic tests passed. A native launch on DISPLAY3 with temporary settings passed offline navigation, overlapping hits, source filters, UTC range and consolidated export checks. The local executable contains the updated map and export labels.
+
 ## BeenThere on Windows
 
 All 64 tests passed in the working directory and in a temporary checkout of the staged changes. Built BeenThere.exe with the project virtual environment. Checked its Windows product name, file description and original filename. Launched a copy in a temporary directory with a synthetic v1 database created before the rename. The window title was BeenThere. The app opened the default database, saved the view beside the executable and exited normally. The standard-library reader returned all three records. SQLite integrity and foreign-key checks passed.

@@ -90,7 +90,7 @@ class ConsolidateDialog(QDialog):
         self.build_settings(body)
         self.build_preview(body)
         status = QHBoxLayout()
-        self.message = text("Preview only. Original observations and the SQLite track remain unchanged.")
+        self.message = text("Preview only. Original observations and the saved trail remain unchanged.")
         self.message.setWordWrap(True)
         status.addWidget(self.message, 1)
         self.close_button = action("Close", self.reject)
@@ -137,7 +137,7 @@ class ConsolidateDialog(QDialog):
         form = QFormLayout(self.output)
         form.setContentsMargins(0, 0, 0, 0)
         self.kind = QComboBox()
-        self.kind.addItems(["Track", "Activities", "Overlaps"])
+        self.kind.addItems(["Trail", "Activities", "Overlaps"])
         self.step = number(0, 86400, 0, " s")
         self.step.setSpecialValueText("Original fixes")
         self.bridge = number(1, 86400, 300, " s")
@@ -414,20 +414,20 @@ class ConsolidateDialog(QDialog):
             self.window.select_range(*self.interval)
 
     def export_mode(self):
-        track = self.kind.currentText() == "Track"
+        track = self.kind.currentText() == "Trail"
         self.step.setEnabled(track)
         self.bridge.setEnabled(track and self.step.value() > 0)
         if track:
             self.hint.setText("Estimated positions are labeled. Endpoints are retained."
-                              if self.step.value() else "Track CSV, timed XYZ, OBJ or GeoJSON.")
+                              if self.step.value() else "Trail CSV, timed XYZ, OBJ or GeoJSON.")
         else:
             self.hint.setText("CSV report for the full preview interval.")
 
     def choose_output(self):
         kind, step, bridge = self.kind.currentText(), self.step.value(), self.bridge.value()
-        if kind == "Track":
+        if kind == "Trail":
             sampling = f"Every {step} s" if step else "Original fixes"
-            name, options = choose_track(self, self.start, self.end, f"Consolidated track  ·  {sampling}")
+            name, options = choose_track(self, self.start, self.end, f"Consolidated trail  ·  {sampling}")
         else:
             name, options = destination(self, "csv"), Options()
         if not name:
@@ -435,15 +435,16 @@ class ConsolidateDialog(QDialog):
 
         def write_csv(count=None):
             if count is not None and not confirm(
-                    self, "Resampled track", f"Export {count:,} points including labeled estimates? "
-                    "This leaves the original track unchanged."):
+                    self, "Resampled trail", f"Export {count:,} points including labeled estimates? "
+                    "This leaves the original trail unchanged."):
                 self.message.setText("Export cancelled.")
                 return
-            unit = "points" if kind == "Track" else "rows"
-            self.work(partial(export, self.result, name, kind, step, bridge, options),
+            unit = "points" if kind == "Trail" else "rows"
+            export_kind = "Track" if kind == "Trail" else kind
+            self.work(partial(export, self.result, name, export_kind, step, bridge, options),
                       lambda n: self.message.setText(f"Exported {n:,} {unit} to {name}"), "Exporting…")
 
-        if kind == "Track" and step:
+        if kind == "Trail" and step:
             self.work(partial(output_count, self.result.selection, step, bridge), write_csv, "Counting rows…")
         else:
             write_csv()

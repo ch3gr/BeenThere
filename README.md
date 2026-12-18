@@ -6,11 +6,11 @@ A standalone Windows desktop app for inspecting personal KML, Google JSON, App U
 
 Double-click **BeenThere.exe** or use **BeenThere.cmd** to run the Python source. Each launcher opens `data\history.sqlite` when present and prefers DISPLAY3, with the primary display as fallback. On a fresh checkout, set up the environment first and use **New** to choose a new database file. **Open** selects an existing BeenThere database. Existing databases and preferences work without conversion. The SQLite v1 view remains `track`.
 
-- Choose **Solo** on a source to see its track up close. **Show all** restores every source. The date interval stays in effect until **Reset**.
+- Choose **Solo** on a source to see its trail up close. **Show all** restores every source. The date interval stays in effect until **Reset**.
 - Drag to pan, scroll over a point to zoom, or use **+**, **−** and **Fit visible**. Small-scale count markers use colored arcs to show which sources are present. Zoom in for individual points.
 - Click a point or count marker. Use **‹** and **›** in the bottom panel to inspect nearby or stationary observations. Time is UTC. Accuracy is the reported radius in meters. Red rings flag simultaneous conflicting positions.
-- **From** and **Until** include both endpoints at millisecond precision. **Export…** writes the complete selected interval and checked sources to a new file, including all pages. Choose **Track CSV** for the original columns.
-- **Track lines** toggles connections. With lines on, use **Gaps** to choose how the map and consolidation preview draw segment boundaries. **Break** is the default and leaves gaps empty. **Connect** joins consecutive fixes with solid lines. **Highlight** uses dashed amber lines across gaps. The choice is saved locally. These visual connections can span long periods, sources and isolated photo fixes. They do not change stored data, activity detection or exports.
+- **From** and **Until** include both endpoints at millisecond precision. **Export…** writes the complete selected interval and checked sources to a new file, including all pages. Choose **Trail CSV** for the original columns.
+- **Trail lines** toggles connections. With lines on, use **Gaps** to choose how the map and consolidation preview draw segment boundaries. **Break** is the default and leaves gaps empty. **Connect** joins consecutive fixes with solid lines. **Highlight** uses dashed amber lines across gaps. The choice is saved locally. These visual connections can span long periods, sources and isolated photo fixes. They do not change stored data, activity detection or exports.
 - **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
 
 ## Update Phone Photos
@@ -70,19 +70,19 @@ Choose sources and a UTC interval on the main map, then click **Consolidate**. T
 1. Put the most trusted source first by dragging or using the arrows. The initial order follows import order. The app remembers the last successfully previewed order locally for each set of source files.
 2. Set **Match within** and click **Build preview**. Each lower-priority fix is set aside if a retained higher-priority fix is within the time window in either direction. The default is 30 seconds. Set it to zero for exact timestamps. Distance is reported for review and does not determine the winner. Repeated identical fixes in one source count separately as repeats.
 3. Choose **Overlaps** in the table to inspect the nearest preferred fix and the alternative. Review large separations before exporting. A wide time window can hide genuine movement. Select an activity to focus its route, **Full preview** to zoom out or **View original interval** to return to the original observations on the main map.
-4. Choose **Track**, **Activities** or **Overlaps** under **Export preview**. Tracks support all formats below. Activity and overlap reports use CSV. Each export covers the full preview interval across all table pages. Press **Esc** to stop a build or export.
+4. Choose **Trail**, **Activities** or **Overlaps** under **Export preview**. Trails support all formats below. Activity and overlap reports use CSV. Each export covers the full preview interval across all table pages. Press **Esc** to stop a build or export.
 
 The default stop requires at least three fixes within 100 m of the first over at least 10 minutes. A **Cluster** stays within the radius with too little evidence for a stop. A **Point** is isolated. Trips share endpoints with adjoining stops. These are estimates based on recorded positions. GPS noise can inflate path lengths and sparse recording can miss stops. The default maximum gap is 30 minutes, capped by the database drawing limit. Source, device and track changes, conflicts, fully excluded timestamps and longitude jumps over 180° also break the path.
 
-Track CSVs default to **Original fixes**. Set **Sample every** to a positive number of seconds to export regular samples. Each continuous run starts at its first fix and retains its last fix even between ticks. Intermediate off-grid fixes are omitted. Gaps over **Max interpolation** (default 300 seconds) start a new run. Estimates use linear interpolation between adjacent fixes within a segment and include both observation IDs. The `sample_kind` column distinguishes `observed` from `interpolated`. The app shows the expected row count before writing. Activity detection always uses recorded fixes.
+Trail CSVs default to **Original fixes**. Set **Sample every** to a positive number of seconds to export regular samples. Each continuous run starts at its first fix and retains its last fix even between ticks. Intermediate off-grid fixes are omitted. Gaps over **Max interpolation** (default 300 seconds) start a new run. Estimates use linear interpolation between adjacent fixes within a segment and include both observation IDs. The `sample_kind` column distinguishes `observed` from `interpolated`. The app shows the expected row count before writing. Activity detection always uses recorded fixes.
 
-## Export tracks for other tools
+## Export trails for other tools
 
-Use **Export…** on the main map for recorded positions with the current source, date and accuracy filters. For priority rules or resampling, use **Consolidate → Track → Export…**. Select a format and choose a new filename. The app writes locally and refuses to replace an existing file.
+Use **Export…** on the main map for recorded positions with the current source, date and accuracy filters. For priority rules or resampling, use **Consolidate → Trail → Export…**. Select a format and choose a new filename. The app writes locally and refuses to replace an existing file.
 
 | Format | Use | Contents |
 | --- | --- | --- |
-| Track CSV | Analysis and provenance | Original v1 columns. Consolidated tracks add sample kind and interpolation references. |
+| Trail CSV | Analysis and provenance | Original v1 columns. Consolidated trails add sample kind and interpolation references. |
 | Timed XYZ CSV | Animated routes in Houdini, TouchDesigner or Python | Scene coordinates, timing, WGS84 positions, source and observation IDs, accuracy, sample kind, interpolation references and segment IDs. |
 | Wavefront OBJ | Static curves | One open polyline per continuous segment. Single fixes use point primitives. Group names include segment and source IDs. A comment before each estimated vertex gives its time and bracketing IDs. Some importers skip isolated points or comments. |
 | GeoJSON | Geographic tools | A FeatureCollection with longitude, latitude lines and isolated points. Each feature has a segment ID, source ID and zero-based part number. Times, altitudes, accuracy, conflicts, sample kinds and observation IDs are arrays in coordinate order. Long paths split every 4,096 fixes. Each subsequent part includes the previous endpoint for continuity. |

@@ -9,7 +9,7 @@ from .timeline import format_utc
 
 
 FORMATS = {
-    "csv": ("Track CSV", "UTC timestamps, geographic coordinates, source details and segment IDs."),
+    "csv": ("Trail CSV", "UTC timestamps, geographic coordinates, source details and segment IDs."),
     "xyz": ("Timed XYZ CSV", "3D positions, elapsed seconds, segment timing and original coordinates. "
             "Use segment_id to separate curves."),
     "obj": ("Wavefront OBJ", "One polyline per continuous segment. Isolated fixes are point primitives. "
@@ -32,7 +32,7 @@ def destination(parent, fmt):
 class ExportDialog(QDialog):
     def __init__(self, parent, start, end, scope):
         super().__init__(parent)
-        self.setWindowTitle("Export track")
+        self.setWindowTitle("Export trail")
         self.setFixedWidth(492)
         self.output = None
         layout = QVBoxLayout(self)
