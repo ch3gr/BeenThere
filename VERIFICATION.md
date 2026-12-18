@@ -1,5 +1,11 @@
 # Verification
 
+## Gap display modes
+
+All 60 tests passed on Windows. The Qt pixel test checks solid, absent and dashed amber connections in both map renderers, including the Track lines switch and nonconsecutive overview ranks. Tests also cover saved mode restoration and the consolidation preview.
+
+Launched `main.py --screen DISPLAY3`. Inspected all three modes on the offline map with a separate five-point synthetic database containing a two-hour gap. Checked overlapping hits, zoom, fit, source visibility and UTC filtering on DISPLAY3. The read-only query returned five records. SQLite integrity and foreign-key checks passed.
+
 ## Phone Photos
 
 On Windows with the project Python 3.12.11 environment, all 59 tests passed. Synthetic JPEG and HEIC files exercised GPS UTC and offset capture times, missing zones, optional measurements, unreadable files, backfills, changed files, renamed copies, retained missing files and zero metadata reads on repeat scans. Checks covered output protection, independent database copies, conflicts, exclusions, cancellation during scan and rebuild, and rollback on a simulated CSV replacement failure.

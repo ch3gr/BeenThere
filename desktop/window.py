@@ -3,7 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 
-from PySide6.QtCore import (QDateTime, QObject, QPointF, QRunnable, Qt, QThreadPool, QTimer, QTimeZone,
+from PySide6.QtCore import (QDateTime, QObject, QPointF, QRunnable, QSize, Qt, QThreadPool, QTimer, QTimeZone,
                             Signal, Slot)
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFrame,
@@ -16,7 +16,7 @@ from location_history.operation import Cancelled, Operation
 from location_history.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
 from .export import choose_track
-from .map import Map, color
+from .map import Map, color, gap_icon
 from .overview import DETAIL_LIMIT, MapCache
 from .photos import PhotoSettings
 from .playback import Playback
@@ -151,6 +151,21 @@ class Window(QMainWindow):
         self.lines.setChecked(True)
         self.lines.toggled.connect(self.toggle_lines)
         bar.addWidget(self.lines)
+        gaps = line(None, 6)
+        gaps.addWidget(label("Gaps"))
+        self.gap_mode = QComboBox()
+        self.gap_mode.setAccessibleName("Gaps")
+        self.gap_mode.setIconSize(QSize(32, 12))
+        for mode in ("Connect", "Break", "Highlight"):
+            self.gap_mode.addItem(gap_icon(mode), mode)
+        self.gap_mode.setCurrentText("Break")
+        self.gap_mode.setToolTip("Connect draws a solid line across segment breaks.\n"
+                                 "Break leaves gaps empty.\n"
+                                 "Highlight shows gaps as dashed amber lines.\n"
+                                 "Display only. Stored segments and exports stay unchanged.")
+        self.gap_mode.currentTextChanged.connect(self.change_gap_mode)
+        gaps.addWidget(self.gap_mode)
+        bar.addLayout(gaps)
         self.online = QCheckBox("Street map")
         self.online.setToolTip("Online tiles reveal the viewed area to OpenStreetMap")
         self.online.toggled.connect(self.toggle_tiles)
@@ -181,6 +196,7 @@ class Window(QMainWindow):
         root.addLayout(status)
         if settings is not None:
             self.lines.setChecked(settings.value("lines", True, type=bool))
+            self.gap_mode.setCurrentText(settings.value("gap_mode", "Break"))
             self.playback.speed.setCurrentIndex(settings.value("rate", 1, type=int))
             self.period.setCurrentText(settings.value("period", "Day"))
         self.enable_controls()
@@ -812,7 +828,12 @@ class Window(QMainWindow):
         self.refresh(self.index + step, playback=(step, playing))
 
     def toggle_lines(self, enabled):
+        self.gap_mode.setEnabled(enabled)
         self.map.lines = enabled
+        self.map.update()
+
+    def change_gap_mode(self, mode):
+        self.map.gap_mode = mode
         self.map.update()
 
     def toggle_tiles(self, enabled):
@@ -881,6 +902,7 @@ class Window(QMainWindow):
             return
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("lines", self.lines.isChecked())
+        self.settings.setValue("gap_mode", self.gap_mode.currentText())
         self.settings.setValue("period", self.period.currentText())
         self.settings.setValue("rate", self.playback.speed.currentIndex())
         if self.path and self.sources and self.export.isEnabled():

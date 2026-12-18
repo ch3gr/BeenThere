@@ -10,7 +10,8 @@ Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location
 - Drag to pan, scroll over a point to zoom, or use **+**, **−** and **Fit visible**. Small-scale count markers use colored arcs to show which sources are present. Zoom in for individual points.
 - Click a point or count marker. Use **‹** and **›** in the bottom panel to inspect nearby or stationary observations. Time is UTC. Accuracy is the reported radius in meters. Red rings flag simultaneous conflicting positions.
 - **From** and **Until** include both endpoints at millisecond precision. **Export…** writes the complete selected interval and checked sources to a new file, including all pages. Choose **Track CSV** for the original columns.
-- **Track lines** toggles connections. **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
+- **Track lines** toggles connections. With lines on, use **Gaps** to choose how the map and consolidation preview draw segment boundaries. **Break** is the default and leaves gaps empty. **Connect** joins consecutive fixes with solid lines. **Highlight** uses dashed amber lines across gaps. The choice is saved locally. These visual connections can span long periods, sources and isolated photo fixes. They do not change stored data, activity detection or exports.
+- **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
 
 ## Update Phone Photos
 
@@ -38,7 +39,7 @@ The map and **Coverage** strip show the entire UTC interval for the checked sour
 ## Large histories
 
 - **Fit visible** fits the entire filtered interval. For large selections, click a count circle to zoom toward that group. The map recalculates groups after panning or zooming. Navy circles combine sources. Red outlines indicate conflicts. Abbreviated counts are approximate, while the point total above the map is exact.
-- With up to 2,500 fixes in the viewport the detailed overlay draws individual points and lines between consecutive visible observations in the same segment. Denser areas show counts. Zoom in or narrow the time range to reveal tracks. At maximum zoom a dense cluster selects a representative observation.
+- With up to 2,500 fixes in the viewport the detailed overlay draws individual points and uses **Gaps** for lines between consecutive observations. Denser areas show counts. The large-history overlay never joins count markers or skips over offscreen fixes to draw a line. Zoom in or narrow the time range to reveal tracks. At maximum zoom a dense cluster selects a representative observation.
 - Click an individual point anywhere to load its playback page without resetting your zoom. The inspector arrows step between nearby points even across pages. Each playback page holds up to 20,000 observations. The timeline and CSV export cover all matching pages.
 - The first large view builds an in-memory index on a worker. Progress appears in the status bar. The app reuses it until a database edit or reopen. Allow roughly 120 MB of index and projection arrays per million points, plus temporary working memory, page details and Qt. Close and reopen the database if another application edits it.
 - Imports report file number, processed records, percentage of input bytes read and segment rebuilding progress. Buffered parsing can read ahead. Wait for the save to finish before closing the app.

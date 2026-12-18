@@ -347,6 +347,8 @@ class ConsolidateDialog(QDialog):
             for key, i in [("Kept", self.result.winners[item]), ("Set aside", self.result.skipped[item])]:
                 pair.append(dict(xy=project(data["lat"][i], data["lon"][i]), source_id=int(data["source"][i]),
                                  segment_id=key, conflict=False, timestamp_ms=int(data["time"][i]), role=key))
+            # These are competing observations, not successive track points.
+            self.map.gap_mode = "Break"
             self.map.set_rows(pair)
             self.info.setText(f"Kept {format_utc(pair[0]['timestamp_ms'])}  ·  "
                               f"Set aside {format_utc(pair[1]['timestamp_ms'])} UTC")
@@ -365,6 +367,7 @@ class ConsolidateDialog(QDialog):
 
     def focus(self, first, last, scene=None):
         self.offset = first
+        self.map.gap_mode = self.window.map.gap_mode
         self.info.setText("Recorded positions  ·  Select a row below to focus the map.")
         if last - first > DETAIL_LIMIT:
             if scene is None:

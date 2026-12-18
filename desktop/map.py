@@ -2,12 +2,30 @@ from math import cos, floor, log2, log10, radians
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget, QPushButton, QLabel
 
 from .basemap import Tiles, paint_land, paint_cities, project, unproject
 
 COLORS = ("#1563dc", "#b22a85", "#df501d", "#008570", "#7848ce", "#925812")
+GAP_COLOR = "#bb6200"
+
+
+def gap_icon(mode):
+    preview = QPixmap(32, 12)
+    preview.fill(Qt.transparent)
+    with QPainter(preview) as painter:
+        if mode == "Highlight":
+            painter.setPen(QPen(QColor(GAP_COLOR), 2, Qt.DashLine, Qt.FlatCap))
+            painter.drawLine(1, 6, 31, 6)
+        else:
+            painter.setPen(QPen(QColor(COLORS[0]), 2))
+            if mode == "Break":
+                painter.drawLine(1, 6, 10, 6)
+                painter.drawLine(22, 6, 31, 6)
+            else:
+                painter.drawLine(1, 6, 31, 6)
+    return QIcon(preview)
 
 
 def color(source):
@@ -39,6 +57,7 @@ class Map(QWidget):
         self.redraw.timeout.connect(self.viewport_changed)
         self.badges = []
         self.lines = True
+        self.gap_mode = "Break"
         self.online = False
         self.setObjectName("map")
         self.fit_button = QPushButton("Fit visible", self)
@@ -275,6 +294,20 @@ class Map(QWidget):
             self.paint_rows(p)
         self.paint_foreground(p)
 
+    def paint_link(self, p, start, end, ink, gap, chosen):
+        if gap:
+            if self.gap_mode == "Break":
+                return
+            if self.gap_mode == "Highlight":
+                p.setPen(QPen(QColor(GAP_COLOR), 2.6, Qt.DashLine, Qt.FlatCap))
+                p.drawLine(start, end)
+                return
+        if chosen and not gap:
+            p.setPen(QPen(QColor("#ffffff"), 7))
+            p.drawLine(start, end)
+        p.setPen(QPen(ink, 4.5 if chosen and not gap else 2.2))
+        p.drawLine(start, end)
+
     def paint_overview(self, p):
         previous = None
         active = self.selected["segment_id"] if self.selected else None
@@ -297,10 +330,9 @@ class Map(QWidget):
                 continue
             if active and active != mark.segment:
                 ink.setAlpha(115)
-            if (self.lines and previous and previous.rank + 1 == mark.rank
-                    and previous.segment == mark.segment):
-                p.setPen(QPen(ink, 4 if active == mark.segment else 2))
-                p.drawLine(self.mark_position(previous), pos)
+            if self.lines and previous and previous.rank + 1 == mark.rank:
+                self.paint_link(p, self.mark_position(previous), pos, ink,
+                                previous.segment != mark.segment, active == mark.segment)
             p.setPen(QPen(QColor("#c92547") if mark.conflict else Qt.white, 1.4))
             p.setBrush(ink)
             p.drawEllipse(pos, 4.5, 4.5)
@@ -317,12 +349,8 @@ class Map(QWidget):
             chosen = row["segment_id"] == active
             if active is not None and not chosen:
                 ink.setAlpha(100)
-            if self.lines and previous and previous[0] == row["segment_id"]:
-                if chosen:
-                    p.setPen(QPen(QColor("#ffffff"), 7))
-                    p.drawLine(previous[1], pos)
-                p.setPen(QPen(ink, 4.5 if chosen else 2.2))
-                p.drawLine(previous[1], pos)
+            if self.lines and previous:
+                self.paint_link(p, previous[1], pos, ink, previous[0] != row["segment_id"], chosen)
             previous = row["segment_id"], pos
             if bounds.contains(pos):
                 visible.append((row, pos, ink))

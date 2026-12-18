@@ -9,11 +9,13 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QColor, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from desktop.window import Window, utc
+from desktop.map import GAP_COLOR, color
+from desktop.overview import Mark
 from desktop.consolidate import ConsolidateDialog
 from desktop.export import ExportDialog
 from location_history.exports import Options
@@ -221,12 +223,14 @@ class DesktopTests(unittest.TestCase):
 
     def test_consolidation_preview_and_export(self):
         w = self.window
+        w.gap_mode.setCurrentText("Highlight")
         before = store.summary(w.path)
         w.settings = QSettings(str(w.path.parent / "private.ini"), QSettings.IniFormat)
         dialog = ConsolidateDialog(w)
         dialog.show()
         self.settle()
         self.assertEqual(len(dialog.result.selection.rows), 6)
+        self.assertEqual(dialog.map.gap_mode, "Highlight")
         self.assertEqual(dialog.priority(), (1, 2))
         dialog.move_source(1)
         self.assertFalse(dialog.output.isEnabled())
@@ -282,6 +286,44 @@ class DesktopTests(unittest.TestCase):
         self.settle()
         self.assertTrue(dialog.output.isEnabled())
         dialog.close()
+
+    def test_gap_modes_render_only_segment_breaks(self):
+        w = self.window
+        m = w.map
+        self.assertEqual(w.gap_mode.currentText(), "Break")
+        before = store.summary(w.path), w.filters(), w.generation
+        m.zoom = 12
+        m.center = QPointF(.5, .5)
+        m.rows = []
+        for i, segment in enumerate((1, 1, 2)):
+            xy = (.5 + (i - 1) * 120 / m.scale, .5)
+            m.rows.append(dict(xy=xy, source_id=1, segment_id=segment, conflict=False))
+            m.marks.append(Mark(*xy, i, 1, 1, False, segment))
+
+        def pixels(paint):
+            image = QImage(m.size(), QImage.Format_ARGB32)
+            image.fill(Qt.transparent)
+            with QPainter(image) as painter:
+                paint(painter)
+            x, y = int(m.middle.x()), int(m.middle.y())
+            return [{image.pixelColor(x + offset + i, y).rgba() for i in range(15, 105)}
+                    for offset in (-120, 0)]
+
+        solid, dashed = QColor(color(1)).rgba(), QColor(GAP_COLOR).rgba()
+        for paint in (m.paint_rows, m.paint_overview):
+            for mode, gap in [("Break", {0}), ("Connect", {solid}), ("Highlight", {0, dashed})]:
+                w.gap_mode.setCurrentText(mode)
+                self.assertEqual(pixels(paint), [{solid}, gap], (paint, mode))
+            w.lines.click()
+            self.assertFalse(w.gap_mode.isEnabled())
+            self.assertEqual(pixels(paint), [{0}, {0}])
+            w.lines.click()
+            self.assertTrue(w.gap_mode.isEnabled())
+        # A missing viewport rank is not a gap between consecutive observations.
+        m.marks[-1] = Mark(*m.rows[-1]["xy"], 4, 1, 1, False, 2)
+        w.gap_mode.setCurrentText("Connect")
+        self.assertEqual(pixels(m.paint_overview), [{solid}, {0}])
+        self.assertEqual((store.summary(w.path), w.filters(), w.generation), before)
 
     def test_map_navigation_and_inspection(self):
         w = self.window
@@ -487,6 +529,7 @@ class DesktopTests(unittest.TestCase):
         w.accuracy.setValue(6)
         w.period.setCurrentText("Year")
         w.playback.speed.setCurrentIndex(3)
+        w.gap_mode.setCurrentText("Highlight")
         w.lines.setChecked(False)
         self.settle()
         w.map.zoom_at(1, QPointF(100, 100))
@@ -505,4 +548,6 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(w.period.currentText(), "Year")
         self.assertEqual(w.playback.speed.currentIndex(), 3)
         self.assertFalse(w.lines.isChecked())
+        self.assertEqual(w.map.gap_mode, "Highlight")
+        self.assertFalse(w.gap_mode.isEnabled())
         self.assertFalse(w.map.online)
