@@ -1,6 +1,6 @@
 # Location History
 
-A standalone Windows desktop app for inspecting personal KML, Google JSON and App Usage (PRO) CSV exports. Python and SQLite handle the history. PySide6 draws the map locally.
+A standalone Windows desktop app for inspecting personal KML, Google JSON, App Usage (PRO) CSV and GPS fixes from phone photos. Python and SQLite handle the history. PySide6 draws the map locally.
 
 ## Open the map
 
@@ -11,6 +11,20 @@ Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location
 - Click a point or count marker. Use **‹** and **›** in the bottom panel to inspect nearby or stationary observations. Time is UTC. Accuracy is the reported radius in meters. Red rings flag simultaneous conflicting positions.
 - **From** and **Until** include both endpoints at millisecond precision. **Export…** writes the complete selected interval and checked sources to a new file, including all pages. Choose **Track CSV** for the original columns.
 - **Track lines** toggles connections. **Max gap → Apply** updates the database's segment IDs. The default is 30 minutes. Isolated observations remain visible.
+
+## Update Phone Photos
+
+1. Open or create a history database. In **Sources → Phone Photos → Settings**, choose the archive folder and a new CSV path. The default is next to the database. Choose **Save**, then **Update**. The app remembers these paths per database in the private preferences file.
+2. The worker checks JPEG and HEIC/HEIF files in the folder and subfolders, skipping linked directories. Press **Esc** to cancel. The source card reports files checked, files read, GPS fixes, missing GPS, missing UTC times and errors.
+3. Use **Update** again after adding photos. It checks paths, sizes and modification times, reading metadata only for new or changed files and retrying errors. Older backups added later are picked up. Deleted files retain their last fixes. A changed file with readable metadata replaces its previous result. Changes that preserve both file size and modification time require a fresh scan using a new CSV name.
+
+The scanner prefers the EXIF GPS date and UTC time. It can also use the original capture time with an embedded UTC offset. It never uses the filename, file dates or computer timezone for the observation. Each fix is an isolated point. Photos stay untouched and the history database contains no photo paths, camera details or images.
+
+The UTF-8 CSV contains only `timestamp_utc,latitude,longitude,altitude_m,accuracy_m` in chronological order. Timestamps end in Z. Unknown measurements are blank. Identical five-field rows appear once. Other tools can read the CSV independently. Use **Phone Photos → Update** for this CSV in Location History. The normal CSV import is for App Usage.
+
+Keep the CSV and its private index together. For example, `photos.csv` uses `photos_index.sqlite` for hashed paths, file statistics, scan results and cached fixes. Both contain unencrypted GPS data. The scanner refuses unrelated CSVs and external edits. Choose a new CSV name when changing folders. If a folder is unavailable, the previously imported source still works. **Details → Remove** leaves the CSV, index and photos alone.
+
+When the CSV changes, Update refreshes the single Phone Photos source and rebuilds track segments. As with replacement, observation IDs and the representative of an exact match may change. The CSV, index and history are separate files. If interrupted during final saving, retry Update. If the CSV and index no longer match, keep both and choose a new CSV name for a fresh scan.
 
 ## Explore the timeline
 

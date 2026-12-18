@@ -1,4 +1,5 @@
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 import json
 
@@ -17,6 +18,7 @@ from .basemap import load_world, prepare
 from .export import choose_track
 from .map import Map, color
 from .overview import DETAIL_LIMIT, MapCache
+from .photos import PhotoSettings
 from .playback import Playback
 from .review import ReviewDialog, SourceDialog, confirm, csv_zone
 from .timeline import Timeline
@@ -97,6 +99,7 @@ class Window(QMainWindow):
         self.resize(1300, 880)
         self.path = None
         self.sources = []
+        self.photo_paths = {}
         self.checks = {}
         self.jobs = {}
         self.pool = QThreadPool(self)
@@ -192,13 +195,19 @@ class Window(QMainWindow):
         stack.setSpacing(9)
         heading = line(None)
         heading.addWidget(label("Sources", "heading"), 1)
-        heading.addWidget(button("Show all", lambda: self.focus_source(None), "link"))
+        self.show_all = button("Show all", lambda: self.focus_source(None), "link")
+        heading.addWidget(self.show_all)
         stack.addLayout(heading)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         stack.addWidget(self.scroll, 1)
+        self.filter_panel = QWidget()
+        stack.addWidget(self.filter_panel)
+        stack = QVBoxLayout(self.filter_panel)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(9)
         interval = line(None)
         interval.addWidget(label("Time range  ·  UTC", "heading"), 1)
         interval.addWidget(button("Reset", self.reset_range, "link"))
@@ -397,7 +406,9 @@ class Window(QMainWindow):
         self.consolidate.setEnabled(bool(self.sources) and not self.busy)
         self.omit.setEnabled(not self.busy)
         self.playback.setEnabled(not self.busy)
-        self.sidebar.setEnabled(bool(self.sources) and not self.busy)
+        self.sidebar.setEnabled(bool(self.path) and not self.busy)
+        self.show_all.setEnabled(bool(self.sources))
+        self.filter_panel.setEnabled(bool(self.sources))
         self.retry.setEnabled(not self.busy)
         self.navigation.setVisible(bool(self.sources))
         self.timeline.setVisible(bool(self.sources))
@@ -479,6 +490,12 @@ class Window(QMainWindow):
         cards.setContentsMargins(0, 0, 6, 0)
         cards.setSpacing(9)
         self.checks.clear()
+        self.photo_source = None
+        self.photo_key = "photos/" + sha256(str(path.resolve()).casefold().encode()).hexdigest()
+        if self.settings is not None:
+            self.photo_paths[self.photo_key] = (
+                self.settings.value(self.photo_key + "/folder", ""),
+                self.settings.value(self.photo_key + "/output", ""))
         for s in self.sources:
             sid = s["id"]
             card = QFrame(objectName="card")
@@ -511,6 +528,15 @@ class Window(QMainWindow):
                 warning = label(s["warnings"], "warning")
                 warning.setWordWrap(True)
                 fields.addWidget(warning)
+            if s["format"] == "photos":
+                self.photo_source = s
+                self.photo_controls(fields)
+            cards.addWidget(card)
+        if not self.photo_source:
+            card = QFrame(objectName="card")
+            fields = QVBoxLayout(card)
+            fields.addWidget(label("Phone Photos", "source"))
+            self.photo_controls(fields)
             cards.addWidget(card)
         cards.addStretch()
         self.scroll.setWidget(panel)
@@ -523,6 +549,64 @@ class Window(QMainWindow):
             self.refresh(saved["page"])
         else:
             self.reset_range()
+
+    def photo_controls(self, fields):
+        row = line(None)
+        self.photo_settings = button("Settings…", self.configure_photos, "link")
+        self.photo_update = button("Update", self.update_photos)
+        row.addWidget(self.photo_settings)
+        row.addStretch()
+        row.addWidget(self.photo_update)
+        fields.addLayout(row)
+        self.photo_note = label("", "meta")
+        self.photo_note.setWordWrap(True)
+        fields.addWidget(self.photo_note)
+        self.photo_status()
+
+    def photo_status(self):
+        folder, output = self.photo_paths.get(self.photo_key, ("", ""))
+        self.photo_update.setEnabled(bool(folder and output))
+        self.photo_update.setToolTip(f"{folder}\n{output}" if folder else "Choose a folder in Settings")
+        self.photo_note.setText("Ready to scan for changes." if folder else "Choose a photo folder in Settings.")
+
+    def configure_photos(self):
+        self.playback.stop()
+        default = ("", str(self.path.absolute().with_suffix(".photos.csv")))
+        paths = self.photo_paths.get(self.photo_key)
+        dialog = PhotoSettings(self, *(paths if paths and all(paths) else default))
+        if dialog.exec():
+            folder, output = dialog.paths()
+            self.photo_paths[self.photo_key] = (folder, output)
+            if self.settings is not None:
+                self.settings.setValue(self.photo_key + "/folder", folder)
+                self.settings.setValue(self.photo_key + "/output", output)
+                self.settings.sync()
+            self.photo_status()
+        dialog.deleteLater()
+
+    def update_photos(self):
+        path, source = self.path, self.photo_source
+        folder, output = self.photo_paths[self.photo_key]
+
+        def work():
+            scan = management.update_photos(path, folder, output, source)
+            return scan, store.summary(path)
+
+        def updated(result):
+            scan, summary = result
+            if summary[0] != self.sources:
+                self.populate(path, summary)
+            elif self.timeline.loading:
+                self.refresh()
+            else:
+                self.message.setText("Photo scan complete. GPS observations unchanged.")
+            self.photo_note.setText(
+                f"{scan.checked:,} checked · {scan.read:,} read · {scan.count:,} fixes\n"
+                f"{scan.no_gps:,} without GPS · {scan.no_time:,} without UTC · {scan.errors:,} errors")
+            self.scroll.ensureWidgetVisible(self.photo_note)
+
+        self.message.setText("Checking photos…")
+        self.run(work, updated, lock=True)
 
     def reset_range(self):
         self.ranges.clear()
@@ -620,7 +704,7 @@ class Window(QMainWindow):
         conflicts = sum(row["conflict"] for row in rows)
         self.message.setText(f"{segments:,} segments  ·  {conflicts:,} conflicting points  ·  "
                              "Shift-drag to scrub this page. Drag a range or scroll to zoom. Right-click to reset."
-                             if self.sources else "Ready to import KML, Google JSON or App Usage CSV.")
+                             if self.sources else "Import a location export or set up Phone Photos in Sources.")
 
     def import_data(self):
         names, _ = QFileDialog.getOpenFileNames(self, "Import location history", "",

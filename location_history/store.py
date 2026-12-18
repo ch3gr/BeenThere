@@ -189,13 +189,20 @@ def _input_stream(path, is_csv):
     return TextIOWrapper(stream, encoding="utf-8-sig", newline="") if is_csv else stream
 
 
-def _import(db, path, timezone, batch=""):
+def _import(db, path, timezone, batch="", *, photo_scan=None, source_id=None):
     ext = path.suffix.lower()
     if ext not in READERS:
         raise ValueError(f"Unsupported file type: {ext}")
     is_csv = ext == ".csv"
-    zone = parse_zone(timezone) if is_csv else None
-    decision = timezone if is_csv else "Embedded offset"
+    if photo_scan:
+        from .photos import fixes
+        reader, zone, decision = fixes, None, "UTC"
+        name, kind = "Phone Photos", "photos"
+    else:
+        reader = READERS[ext]
+        zone = parse_zone(timezone) if is_csv else None
+        decision = timezone if is_csv else "Embedded offset"
+        name, kind = path.name, ext[1:]
     size = path.stat().st_size
     title = f"{batch}{path.name}"
     checkpoint(f"Checking {title}…")
@@ -205,21 +212,23 @@ def _import(db, path, timezone, batch=""):
             checkpoint()
             fingerprint.update(chunk)
     digest = fingerprint.hexdigest()
+    if photo_scan and digest != photo_scan.digest:
+        raise ValueError("The photo CSV changed during import. Retry Update.")
     found = db.execute("SELECT zone FROM sources WHERE sha256=?", (digest,)).fetchone()
     if found:
         if found[0] != decision:
             raise ValueError(f"{path.name} already imported with timezone {found[0]}.")
         return False
 
-    sid = db.execute("""INSERT INTO sources(name,sha256,format,importer_version,zone)
-                        VALUES (?,?,?,?,?)""", (path.name, digest, ext[1:], 2, decision)).lastrowid
+    sid = db.execute("""INSERT INTO sources(id,name,sha256,format,importer_version,zone)
+                        VALUES (?,?,?,?,?,?)""", (source_id, name, digest, kind, 2, decision)).lastrowid
     warnings = Counter()
     accepted = duplicate = rejected = 0
     first = last = None
     checkpoint(f"Importing {title}…")
     with _input_stream(path, is_csv) as stream:
         binary = stream.buffer if is_csv else stream
-        for index, row in enumerate(READERS[ext](stream, zone), 1):
+        for index, row in enumerate(reader(stream, zone), 1):
             if index % 5000 == 0:
                 percent = binary.tell() * 100 // max(1, size)
                 checkpoint(f"Importing {title} · {index:,} records · {percent}% read")

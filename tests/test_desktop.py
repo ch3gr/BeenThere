@@ -62,6 +62,54 @@ class DesktopTests(unittest.TestCase):
         self.window.open_path(db)
         self.settle()
 
+    def test_phone_photos_first_source_refresh_and_settings(self):
+        from PIL import Image
+        from PIL.ExifTags import IFD
+        from PIL.TiffImagePlugin import IFDRational as R
+        from desktop.photos import PhotoSettings
+
+        w = self.window
+        root = w.path.parent
+        w.settings = QSettings(str(root / "test.ini"), QSettings.IniFormat)
+        db = root / "empty.sqlite"
+        w.open_path(db, create=True)
+        self.settle()
+        self.assertTrue(w.photo_settings.isEnabled())
+        self.assertFalse(w.photo_update.isEnabled())
+        output = root / "archive.csv"
+
+        def configure(dialog):
+            dialog.folder.setText(str(root))
+            dialog.output.setText(str(output))
+            return True
+
+        with patch.object(PhotoSettings, "exec", configure):
+            w.photo_settings.click()
+        self.assertTrue(w.photo_update.isEnabled())
+        for i in range(2):
+            tags = Image.Exif()
+            tags[IFD.GPSInfo] = {1: "N", 2: (R(10), R(0), R(0)), 3: "E", 4: (R(20), R(0), R(0)),
+                                 7: (R(10), R(i), R(0)), 29: "2021:01:01"}
+            Image.new("RGB", (8, 8)).save(root / f"{i}.jpg", exif=tags.tobytes())
+            w.photo_update.click()
+            self.settle()
+            self.assertEqual(len(w.sources), 1)
+            self.assertEqual(w.photo_source["name"], "Phone Photos")
+            self.assertEqual(len(w.map.rows), i + 1)
+        self.assertTrue(output.exists())
+        w.checks[1].setChecked(False)
+        self.settle()
+        self.assertFalse(w.map.rows)
+        w.open_path(root / "test.sqlite")
+        self.settle()
+        self.assertFalse(w.photo_update.isEnabled())
+        w.photo_paths.clear()
+        w.open_path(db)
+        self.settle()
+        w.photo_update.click()
+        self.settle()
+        self.assertIn("0 read", w.photo_note.text())
+
     def test_timezone_choices_and_validation(self):
         zone = ZoneDialog(self.window)
         zone.show()

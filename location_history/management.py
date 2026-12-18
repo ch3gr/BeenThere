@@ -1,4 +1,5 @@
 """Transactional source edits, reversible exclusions and read-only reports."""
+from contextlib import ExitStack
 from itertools import islice
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
@@ -13,25 +14,64 @@ def edit_source(path, source, replacement=None, timezone=None):
     """Remove or atomically replace a fingerprint-checked source."""
     with connect(path, write=True) as db:
         _extensions(db)
-        sid = source["id"]
-        if not db.execute("SELECT 1 FROM sources WHERE id=? AND sha256=?",
-                          (sid, source["sha256"])).fetchone():
-            raise ValueError("This source has changed. Reopen the database.")
-        db.execute("DELETE FROM segments")
-        db.execute("DELETE FROM observations WHERE source_id=?", (sid,))
-        db.execute("DELETE FROM sources WHERE id=?", (sid,))
+        _remove(db, source)
         if replacement is not None and not _import(db, Path(replacement), timezone):
             raise ValueError("That file already belongs to another source.")
-        # Keep exclusions on surviving or corrected exact matches only.
-        db.execute("""DELETE FROM exclusions AS e WHERE NOT EXISTS (
-            SELECT 1 FROM observations o WHERE o.timestamp_ms=e.timestamp_ms
-            AND o.latitude=e.latitude AND o.longitude=e.longitude)""")
-        db.execute("""UPDATE sources SET duplicates=(
-            SELECT count(*) FROM observations o WHERE o.source_id=sources.id AND EXISTS (
-                SELECT 1 FROM observations earlier WHERE earlier.timestamp_ms=o.timestamp_ms
-                AND earlier.latitude=o.latitude AND earlier.longitude=o.longitude
-                AND earlier.id<o.id))""")
-        _rebuild(db)
+        _after_edit(db)
+
+
+def _remove(db, source):
+    sid = source["id"]
+    if not db.execute("SELECT 1 FROM sources WHERE id=? AND sha256=?",
+                      (sid, source["sha256"])).fetchone():
+        raise ValueError("This source has changed. Reopen the database.")
+    db.execute("DELETE FROM segments")
+    db.execute("DELETE FROM observations WHERE source_id=?", (sid,))
+    db.execute("DELETE FROM sources WHERE id=?", (sid,))
+
+
+def _after_edit(db):
+    # Keep exclusions on surviving or corrected exact matches only.
+    db.execute("""DELETE FROM exclusions AS e WHERE NOT EXISTS (
+        SELECT 1 FROM observations o WHERE o.timestamp_ms=e.timestamp_ms
+        AND o.latitude=e.latitude AND o.longitude=e.longitude)""")
+    db.execute("""UPDATE sources SET duplicates=(
+        SELECT count(*) FROM observations o WHERE o.source_id=sources.id AND EXISTS (
+            SELECT 1 FROM observations earlier WHERE earlier.timestamp_ms=o.timestamp_ms
+            AND earlier.latitude=o.latitude AND earlier.longitude=o.longitude
+            AND earlier.id<o.id))""")
+    _rebuild(db)
+
+
+def update_photos(path, folder, output, source=None):
+    from .photos import prepare
+
+    if source and source["format"] != "photos":
+        raise ValueError("Choose the Phone Photos source.")
+    # Acquire the history write lock only after scanning. Keep it until the
+    # CSV and private index are published so a file error rolls back history.
+    with ExitStack() as transaction:
+        with prepare(folder, output) as scan:
+            if source and scan.digest == source["sha256"]:
+                return scan
+            if not scan.count:
+                if source:
+                    raise ValueError("No usable photo positions. The previous source was kept.")
+                return scan
+            db = transaction.enter_context(connect(path, write=True))
+            _extensions(db)
+            if source:
+                _remove(db, source)
+            if db.execute("SELECT 1 FROM sources WHERE format='photos'").fetchone():
+                raise ValueError("The photo source changed. Reopen the database.")
+            if not _import(db, scan.path, None, photo_scan=scan,
+                           source_id=source["id"] if source else None):
+                raise ValueError("This CSV already belongs to another source.")
+            if source:
+                _after_edit(db)
+            else:
+                _rebuild(db)
+    return scan
 
 
 def set_excluded(path, point, excluded):

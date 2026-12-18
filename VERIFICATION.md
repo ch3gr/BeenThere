@@ -1,5 +1,13 @@
 # Verification
 
+## Phone Photos
+
+On Windows with the project Python 3.12.11 environment, all 59 tests passed. Synthetic JPEG and HEIC files exercised GPS UTC and offset capture times, missing zones, optional measurements, unreadable files, backfills, changed files, renamed copies, retained missing files and zero metadata reads on repeat scans. Checks covered output protection, independent database copies, conflicts, exclusions, cancellation during scan and rebuild, and rollback on a simulated CSV replacement failure.
+
+Launched `main.py --screen DISPLAY3` without a database. With a disposable database on DISPLAY3, inspected the rendered source card and settings and used Qt tests to check overlapping points, source visibility and UTC filtering offline. The suite also checked pan, zoom, fit, first-source setup, update and saved paths. The desktop automation helper could not connect, so the checks used Qt directly. The native Windows file pickers were not exercised.
+
+The standard-library query with site packages disabled returned all three synthetic photo fixes. SQLite integrity and foreign-key checks passed. No personal archive or existing history database was used. Large archive performance and recovery from a crash between the separate file commits remain unverified.
+
 ## Creative exports
 
 The 51-test suite passed on Windows. The synthetic checks cover the map and consolidated export paths, XYZ timing and scale, globe geometry, source and accuracy filtering, resampling with unknown altitude, segment breaks, singletons, multipart GeoJSON, cancellation and protection against overwrites.

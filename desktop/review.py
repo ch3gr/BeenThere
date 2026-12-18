@@ -121,6 +121,7 @@ class SourceDialog(ReportDialog):
         self.tools.addWidget(title)
         self.tools.addStretch()
         replace = QPushButton("Replace…")
+        replace.setVisible(source["format"] != "photos")
         remove = QPushButton("Remove…")
         self.tools.addWidget(replace)
         self.tools.addWidget(remove)
