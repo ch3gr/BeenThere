@@ -1,4 +1,4 @@
-"""Incremental, read-only photo scan. Only GPS fixes leave the private index."""
+"""Incremental photo scan with a path-aware CSV and a GPS-only history feed."""
 from contextlib import closing, contextmanager
 import csv
 from dataclasses import dataclass
@@ -17,7 +17,8 @@ from pillow_heif import register_heif_opener
 from .operation import checkpoint, current, finish
 from .readers import number, sample
 
-COLUMNS = ("timestamp_utc", "latitude", "longitude", "altitude_m", "accuracy_m")
+GPS_COLUMNS = ("timestamp_utc", "latitude", "longitude", "altitude_m", "accuracy_m")
+COLUMNS = (*GPS_COLUMNS, "relative_path")
 EXTENSIONS = {".jpg", ".jpeg", ".heic", ".heif"}
 
 
@@ -81,6 +82,7 @@ def read_fix(path):
 class Scan:
     path: Path
     digest: str = ""
+    gps_digest: str = ""
     count: int = 0
     checked: int = 0
     read: int = 0
@@ -101,23 +103,33 @@ def _files(folder):
 
 def _scan(db, folder, report):
     register_heif_opener()
+    db.execute("CREATE TEMP TABLE seen(key BLOB PRIMARY KEY) WITHOUT ROWID")
+    changed = False
     for entry in _files(folder):
         report.checked += 1
         if report.checked % 100 == 1:
             checkpoint(f"Checking photos · {report.checked:,} found · {report.read:,} new or changed")
         key = sha256(os.fsencode(os.path.normcase(entry.path))).digest()
+        db.execute("INSERT OR IGNORE INTO seen VALUES(?)", (key,))
         try:
             stat = entry.stat()
             identity = (key, stat.st_size, stat.st_mtime_ns)
-            cached = db.execute("SELECT status FROM files WHERE key=? AND size=? AND modified=?",
+            cached = db.execute("SELECT status,relative_path FROM files WHERE key=? AND size=? AND modified=?",
                                 identity).fetchone()
             if cached:
-                status, = cached
+                status, old_path = cached
+                if status == "ok":
+                    relative = Path(entry.path).relative_to(folder).as_posix()
+                    if relative != old_path:
+                        db.execute("UPDATE files SET relative_path=? WHERE key=?", (relative, key))
+                        changed = True
             else:
                 report.read += 1
                 status, fix = read_fix(entry.path)
-                db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?)",
-                           (*identity, status, *(fix or (None,) * 5)))
+                relative = Path(entry.path).relative_to(folder).as_posix() if fix else None
+                db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (*identity, status, *(fix or (None,) * 5), relative))
+                changed = True
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, SyntaxError,
                 IndexError, struct.error, Image.DecompressionBombError):
             # Retry unreadable files next time. Keep any earlier successful fix.
@@ -125,6 +137,42 @@ def _scan(db, folder, report):
             continue
         report.no_gps += status == "no_gps"
         report.no_time += status == "no_time"
+    # Keep historical fixes, but never point a consumer at a missing file.
+    missing = db.execute("""UPDATE files SET relative_path=NULL WHERE relative_path IS NOT NULL
+                            AND key NOT IN (SELECT key FROM seen)""").rowcount
+    return changed or missing > 0
+
+
+class _GPSDigest:
+    """Hash the original five-column CSV, independent of photo names and copies."""
+    def __init__(self):
+        self.hash = sha256()
+
+    def write(self, text):
+        self.hash.update(text.encode("utf-8"))
+
+
+def _write_csv(db, stream, report):
+    writer = csv.writer(stream)
+    writer.writerow(COLUMNS)
+    gps = _GPSDigest()
+    canonical = csv.writer(gps)
+    canonical.writerow(GPS_COLUMNS)
+    report.count = 0
+    previous = None
+    # Sort missing paths last so a renamed photo leaves no extra blank row.
+    for row in db.execute("""SELECT utc,lat,lon,alt,accuracy,relative_path FROM files
+                            WHERE status='ok' ORDER BY 1,2,3,4,5,relative_path IS NULL,6"""):
+        checkpoint()
+        fix = row[:5]
+        if fix != previous:
+            canonical.writerow(fix)
+            report.count += 1
+            previous = fix
+        elif row[5] is None:
+            continue
+        writer.writerow(row)
+    report.gps_digest = gps.hash.hexdigest()
 
 
 def _digest(path):
@@ -152,39 +200,40 @@ def prepare(folder, output):
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM sqlite_master").fetchone():
             db.execute("PRAGMA application_id=0x50484F54")
-            db.execute("CREATE TABLE archive(root BLOB, digest TEXT, count INTEGER)")
-            db.execute("INSERT INTO archive VALUES(?, '', 0)", (root,))
+            db.execute("CREATE TABLE archive(root BLOB, digest TEXT, count INTEGER, gps_digest TEXT)")
+            db.execute("INSERT INTO archive VALUES(?, '', 0, NULL)", (root,))
             db.execute("""CREATE TABLE files(key BLOB PRIMARY KEY, size INTEGER, modified INTEGER,
-                       status TEXT, utc TEXT, lat REAL, lon REAL, alt REAL, accuracy REAL) WITHOUT ROWID""")
+                       status TEXT, utc TEXT, lat REAL, lon REAL, alt REAL, accuracy REAL,
+                       relative_path TEXT) WITHOUT ROWID""")
         if db.execute("PRAGMA application_id").fetchone()[0] != 0x50484F54:
             raise ValueError("The scan index name is already in use. Choose a new CSV name.")
-        owner, report.digest, report.count = db.execute("SELECT * FROM archive").fetchone()
+        owner, report.digest, report.count = db.execute("SELECT root,digest,count FROM archive").fetchone()
         if owner != root:
             raise ValueError("This CSV belongs to another folder. Choose a new CSV name.")
         if output.exists() and _digest(output) != report.digest:
             raise ValueError("The CSV was edited outside Location History. Choose a new CSV name.")
         if operation := current():
             db.set_progress_handler(operation.cancelled.is_set, 1000)
-        _scan(db, folder, report)
-        if not report.read and output.exists():
+        # Backfill paths by matching the original hashed keys during enumeration.
+        # The schema change is in the same transaction as the scan.
+        if not any(row[1] == "relative_path" for row in db.execute("PRAGMA table_info(files)")):
+            db.execute("ALTER TABLE files ADD COLUMN relative_path TEXT")
+            db.execute("ALTER TABLE archive ADD COLUMN gps_digest TEXT")
+        report.gps_digest, = db.execute("SELECT gps_digest FROM archive").fetchone()
+        changed = _scan(db, folder, report)
+        if not changed and report.gps_digest and output.exists():
             yield report
             return
         checkpoint("Preparing photo GPS data…")
         with TemporaryDirectory(dir=output.parent) as stage:
             report.path = Path(stage) / output.name
             with report.path.open("w", encoding="utf-8", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(COLUMNS)
-                report.count = 0
-                for row in db.execute("""SELECT DISTINCT utc,lat,lon,alt,accuracy FROM files
-                                        WHERE status='ok' ORDER BY 1,2,3,4,5"""):
-                    checkpoint()
-                    writer.writerow(row)
-                    report.count += 1
+                _write_csv(db, stream, report)
             digest = _digest(report.path)
             previous = report.digest
             report.digest = digest
-            db.execute("UPDATE archive SET digest=?, count=?", (digest, report.count))
+            db.execute("UPDATE archive SET digest=?, count=?, gps_digest=?",
+                       (digest, report.count, report.gps_digest))
             db.set_progress_handler(None, 0)
             yield report
             checkpoint("Saving photo GPS data…")
@@ -200,6 +249,14 @@ def fixes(stream, _zone):
     rows = csv.reader(stream, strict=True)
     if tuple(next(rows, [])) != COLUMNS:
         raise ValueError("Invalid photo GPS header.")
-    for index, row in enumerate(rows, 1):
-        # Each photo is an isolated observation, even in a burst.
-        yield sample(*row, track=index)
+    previous = None
+    track = 0
+    for row in rows:
+        checkpoint()
+        if len(row) != len(COLUMNS):
+            raise ValueError("Invalid photo GPS row.")
+        fix = row[:5]
+        if fix != previous:
+            track += 1
+            yield sample(*fix, track=track)
+            previous = fix

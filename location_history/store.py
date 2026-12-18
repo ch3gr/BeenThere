@@ -212,8 +212,11 @@ def _import(db, path, timezone, batch="", *, photo_scan=None, source_id=None):
             checkpoint()
             fingerprint.update(chunk)
     digest = fingerprint.hexdigest()
-    if photo_scan and digest != photo_scan.digest:
-        raise ValueError("The photo CSV changed during import. Retry Update.")
+    if photo_scan:
+        if digest != photo_scan.digest:
+            raise ValueError("The photo CSV changed during import. Retry Update.")
+        # Preserve the GPS-only source identity across path changes.
+        digest = photo_scan.gps_digest
     found = db.execute("SELECT zone FROM sources WHERE sha256=?", (digest,)).fetchone()
     if found:
         if found[0] != decision:

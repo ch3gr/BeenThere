@@ -27,8 +27,9 @@ class PhotoSettings(QDialog):
             layout.addLayout(row)
         note = QLabel("Update scans JPEG and HEIC photos in this folder and its subfolders. "
                       "It skips photos without GPS or a reliable UTC time.\n\n"
-                      "Choose a new CSV name for a new folder. A private scan index is saved "
-                      "beside the CSV. Updating replaces the Phone Photos source in this database.")
+                      "The CSV and its private index include relative photo paths. Only GPS fixes "
+                      "go into the history database. Choose a new CSV name for a new folder. "
+                      "Updating replaces the Phone Photos source in this database.")
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)

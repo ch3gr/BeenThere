@@ -1,6 +1,9 @@
 """Synthetic EXIF, transactional refresh and private index tests."""
 import csv
+from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -46,7 +49,7 @@ class PhotoTests(unittest.TestCase):
         return management.update_photos(self.db, self.folder, self.output, self.source())
 
     def rows(self):
-        with self.output.open(newline="") as stream:
+        with self.output.open(encoding="utf-8", newline="") as stream:
             return list(csv.reader(stream))
 
     def test_jpeg_and_heic_times_and_privacy(self):
@@ -64,7 +67,9 @@ class PhotoTests(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(rows[0], list(photos.COLUMNS))
         self.assertEqual(rows[1][0], "2021-05-05T23:02:03.456Z")
-        self.assertEqual(rows[2], ["2022-03-04T12:01:27.500Z", "-10.25", "-30.0", "-42.0", "4.5"])
+        self.assertEqual(rows[1][-1], "older/travel.heic")
+        self.assertEqual(rows[2], ["2022-03-04T12:01:27.500Z", "-10.25", "-30.0", "-42.0", "4.5",
+                                   "secret.JPG"])
         with store.connect(self.db) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM track").fetchone()[0], 2)
             self.assertFalse(any("secret" in line or "travel" in line for line in db.iterdump()))
@@ -93,10 +98,70 @@ class PhotoTests(unittest.TestCase):
         self.assertNotIn("2022-03-04T12:01:27", self.output.read_text())
         first.rename(self.folder / "moved.jpg")
         self.assertEqual(self.update().count, 3)
+        self.assertEqual(self.rows()[-1][-1], "moved.jpg")
         (self.folder / "old.jpg").unlink()
+        self.assertEqual(self.update().read, 0)
+        self.assertEqual(self.rows()[1][-1], "")
         self.output.unlink()
         self.assertEqual(self.update().read, 0)
         self.assertEqual(len(self.rows()), 4)
+
+    def test_one_row_per_photo_and_one_observation_per_fix(self):
+        names = ["A, B/IMG_001.jpg", "Εικόνες/IMG_001.jpg"]
+        for name in names:
+            path = self.folder / name
+            path.parent.mkdir()
+            photo(path)
+        self.assertEqual(self.update().count, 1)
+        self.assertEqual([row[-1] for row in self.rows()[1:]], names)
+        self.assertEqual(self.source()["accepted"], 1)
+        with store.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 1)
+            self.assertFalse(any("IMG_001" in line for line in db.iterdump()))
+        before = store.summary(self.db)
+        with patch.object(management, "_after_edit", side_effect=AssertionError):
+            (self.folder / names[0]).unlink()
+            self.assertEqual(self.update().read, 0)
+            self.assertEqual([row[-1] for row in self.rows()[1:]], names[1:])
+            photo(self.folder / "another.jpg")
+            self.assertEqual(self.update().read, 1)
+            self.assertEqual(len(self.rows()), 3)
+        self.assertEqual(store.summary(self.db), before)
+
+    def test_upgrade_hash_only_index_without_rereading_or_reimporting(self):
+        photo(self.folder / "a.jpg")
+        photo(self.folder / "b.jpg")
+        photo(self.folder / "lost.jpg", minute=2)
+        self.update()
+        before = store.summary(self.db)
+        (self.folder / "lost.jpg").unlink()
+        rows = self.rows()
+        # Recreate the previous release's five-column CSV and hashed-only index.
+        with self.output.open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream).writerows([rows[0][:5], rows[1][:5], rows[3][:5]])
+        legacy = self.output.read_bytes()
+        digest = sha256(legacy).hexdigest()
+        self.assertEqual(digest, self.source()["sha256"])
+        index = self.root / "photos_index.sqlite"
+        with closing(sqlite3.connect(index)) as db, db:
+            db.execute("ALTER TABLE files DROP COLUMN relative_path")
+            db.execute("ALTER TABLE archive DROP COLUMN gps_digest")
+            db.execute("UPDATE archive SET digest=?", (digest,))
+
+        op = Operation(lambda msg: op.cancel() if msg.startswith("Saving photo") else None)
+        with self.assertRaises(Cancelled), op.active():
+            self.update()
+        self.assertEqual(self.output.read_bytes(), legacy)
+        with closing(sqlite3.connect(index)) as db:
+            self.assertNotIn("relative_path", [row[1] for row in db.execute("PRAGMA table_info(files)")])
+        with patch.object(photos, "read_fix", side_effect=AssertionError), \
+                patch.object(management, "_remove", side_effect=AssertionError):
+            self.assertEqual(self.update().read, 0)
+            self.assertEqual(self.rows()[0][-1], "relative_path")
+            self.assertEqual([row[-1] for row in self.rows()[1:]], ["a.jpg", "b.jpg", ""])
+            with patch.object(photos, "_write_csv", side_effect=AssertionError):
+                self.assertEqual(self.update().read, 0)
+        self.assertEqual(store.summary(self.db), before)
 
     def test_exclusion_overlap_and_conflict(self):
         photo(self.folder / "a.jpg")
@@ -173,7 +238,7 @@ class PhotoTests(unittest.TestCase):
                              7: (R(10), R(0), R(0)), 29: "2021:01:01"}
         Image.new("RGB", (8, 8)).save(self.folder / "plain.jpg", exif=tags.tobytes())
         self.update()
-        self.assertEqual(self.rows()[1][-2:], ["", ""])
+        self.assertEqual(self.rows()[1][3:5], ["", ""])
         with store.connect(self.db) as db:
             row = db.execute("SELECT * FROM track").fetchone()
             self.assertIsNone(row["accuracy_m"])

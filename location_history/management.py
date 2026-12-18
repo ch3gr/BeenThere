@@ -52,7 +52,7 @@ def update_photos(path, folder, output, source=None):
     # CSV and private index are published so a file error rolls back history.
     with ExitStack() as transaction:
         with prepare(folder, output) as scan:
-            if source and scan.digest == source["sha256"]:
+            if source and scan.gps_digest == source["sha256"]:
                 return scan
             if not scan.count:
                 if source:

@@ -1,5 +1,11 @@
 # Verification
 
+## Relative photo paths
+
+All 62 tests passed on Windows. Recreated a five-column photo CSV and matching hash-only index in a temporary directory. Verified that cancellation rolled back the schema change and preserved the CSV. The next update recovered paths for present files without opening their image data or replacing the history source. A subsequent unchanged scan skipped CSV generation.
+
+Synthetic tests covered JPEG and HEIC paths, matching filenames in separate folders, Unicode, commas, missing files, renames and multiple photos with one GPS fix. The CSV kept distinct photo references while the history database held one observation for the shared fix. Checked the settings text, offline zoom and fit, overlapping points, source visibility and UTC filtering on DISPLAY3. The read-only query returned three expected GPS fixes. SQLite integrity and foreign-key checks passed. The personal archive and index were not migrated during testing.
+
 ## Gap display modes
 
 All 60 tests passed on Windows. The Qt pixel test checks solid, absent and dashed amber connections in both map renderers, including the Track lines switch and nonconsecutive overview ranks. Tests also cover saved mode restoration and the consolidation preview.
