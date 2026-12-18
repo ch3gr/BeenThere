@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialo
                                QMessageBox, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
-from location_history import management
+from beenthere import APP_NAME, management
 from .timeline import format_utc
 from .timezone import ZoneDialog
 
@@ -170,7 +170,7 @@ class SourceDialog(ReportDialog):
 
 class ReviewDialog(ReportDialog):
     def __init__(self, window):
-        super().__init__(window, "Review location history")
+        super().__init__(window, f"Review observations in {APP_NAME}")
         self.kind = QComboBox()
         self.kind.addItems(["Jumps", "Conflicts", "Overlaps", "Excluded"])
         self.tools.addWidget(self.kind)

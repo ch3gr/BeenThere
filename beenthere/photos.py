@@ -14,6 +14,7 @@ from PIL import Image
 from PIL.ExifTags import Base, GPS, IFD
 from pillow_heif import register_heif_opener
 
+from . import APP_NAME
 from .operation import checkpoint, current, finish
 from .readers import number, sample
 
@@ -211,7 +212,7 @@ def prepare(folder, output):
         if owner != root:
             raise ValueError("This CSV belongs to another folder. Choose a new CSV name.")
         if output.exists() and _digest(output) != report.digest:
-            raise ValueError("The CSV was edited outside Location History. Choose a new CSV name.")
+            raise ValueError(f"The CSV was edited outside {APP_NAME}. Choose a new CSV name.")
         if operation := current():
             db.set_progress_handler(operation.cancelled.is_set, 1000)
         # Backfill paths by matching the original hashed keys during enumeration.

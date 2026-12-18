@@ -9,7 +9,7 @@ import json
 import sqlite3
 from time import monotonic
 
-from . import exports
+from . import APP_NAME, exports
 from .operation import checkpoint, current, finish
 from .readers import READERS, Rejection, parse_zone
 
@@ -78,7 +78,7 @@ def connect(path, *, write=False, initialize=False):
         if not initialize:
             if (db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or
                     db.execute("PRAGMA user_version").fetchone()[0] != VERSION):
-                raise ValueError("Choose a Location History v1 database.")
+                raise ValueError(f"Choose a {APP_NAME} v{VERSION} database.")
         with db:
             deadline = monotonic() + 15
             while True:
@@ -124,7 +124,7 @@ def open_database(path):
     if (header[:16] != b"SQLite format 3\x00" or
             int.from_bytes(header[68:72], "big") != APP_ID or
             int.from_bytes(header[60:64], "big") != VERSION):
-        raise ValueError("Choose a Location History v1 database.")
+        raise ValueError(f"Choose a {APP_NAME} v{VERSION} database.")
 
     checkpoint("Recovering an interrupted database transaction…")
     try:

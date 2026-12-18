@@ -5,7 +5,7 @@ from PySide6.QtCore import QDateTime, QPointF, QRectF, Qt, QTimeZone, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from location_history.coverage import BUCKETS, DAY_MS
+from beenthere.coverage import BUCKETS, DAY_MS
 from .map import color
 
 

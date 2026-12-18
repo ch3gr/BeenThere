@@ -1,5 +1,11 @@
 # Verification
 
+## BeenThere on Windows
+
+All 64 tests passed in the working directory and in a temporary checkout of the staged changes. Built BeenThere.exe with the project virtual environment. Checked its Windows product name, file description and original filename. Launched a copy in a temporary directory with a synthetic v1 database created before the rename. The window title was BeenThere. The app opened the default database, saved the view beside the executable and exited normally. The standard-library reader returned all three records. SQLite integrity and foreign-key checks passed.
+
+Launched main.py --screen DISPLAY3 from a disposable source copy. Native Qt tests on DISPLAY3 verified offline navigation, overlapping hits, source visibility and UTC ranges. The suite checks the title, header, database actions, import caption and OBJ header. File picker calls were mocked. No street tiles were requested. The App Usage footer text and SQLite application ID remain unchanged for compatibility.
+
 ## Relative photo paths
 
 All 62 tests passed on Windows. Recreated a five-column photo CSV and matching hash-only index in a temporary directory. Verified that cancellation rolled back the schema change and preserved the CSV. The next update recovered paths for present files without opening their image data or replacing the history source. A subsequent unchanged scan skipped CSV generation.
@@ -26,7 +32,7 @@ The 51-test suite passed on Windows. The synthetic checks cover the map and cons
 
 On DISPLAY3, selected one source and a seven-day interval on the offline map. Verified the format dialog and exported 34 fixes to timed XYZ CSV, globe OBJ and GeoJSON using temporary files. Checked their timestamps, vertex and segment counts or feature sizes against the map. In a separate read-only run, compared all four formats over 31,000 points with the public SQLite query. The two CSVs and GeoJSON matched ordered timestamps and segment IDs, allowing for shared GeoJSON endpoints. Every OBJ index was present in order and each primitive stayed in one segment. The command-line XYZ export also matched 85 timestamps and segment IDs from the plain Python query.
 
-No private exports were retained. Checks used Python readers and the Location History desktop app. Importing the files in Houdini or TouchDesigner remains unverified.
+No private exports were retained. Checks used Python readers and the desktop app. Importing the files in Houdini or TouchDesigner remains unverified.
 
 ## Consolidation
 

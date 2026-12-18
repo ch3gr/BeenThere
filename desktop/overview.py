@@ -4,9 +4,9 @@ from math import floor
 
 import numpy as np
 
-from location_history import store
-from location_history.index import HistoryIndex
-from location_history.operation import checkpoint
+from beenthere import store
+from beenthere.index import HistoryIndex
+from beenthere.operation import checkpoint
 
 DETAIL_LIMIT = 2500
 

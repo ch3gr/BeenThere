@@ -147,7 +147,7 @@ def app_row(row, zone):
 def app_usage(stream, zone):
     rows = csv.reader(stream, strict=True)
     if next(rows, []) != ["Date", "Time", "Latitude", "Longitude", "Accuracy(m)"]:
-        raise ValueError("Expected an App Usage location history CSV header.")
+        raise ValueError("Expected an App Usage CSV header.")
     for row in rows:
         if not any(field.strip() for field in row):
             continue

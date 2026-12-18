@@ -1,4 +1,4 @@
-"""Read the public v1 track view with only the Python standard library."""
+"""Read the public BeenThere v1 track view with only the Python standard library."""
 import argparse
 from datetime import datetime, UTC, timedelta
 from pathlib import Path

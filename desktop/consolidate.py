@@ -10,11 +10,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
                                QListWidgetItem, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from location_history.consolidation import Rules, consolidate
-from location_history.exports import Options
-from location_history.index import HistoryIndex
-from location_history.operation import Cancelled, checkpoint
-from location_history.resample import export, output_count
+from beenthere.consolidation import Rules, consolidate
+from beenthere.exports import Options
+from beenthere.index import HistoryIndex
+from beenthere.operation import Cancelled, checkpoint
+from beenthere.resample import export, output_count
 from .basemap import project
 from .export import choose_track, destination
 from .map import Map, color

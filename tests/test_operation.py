@@ -4,8 +4,8 @@ from threading import Timer
 import unittest
 from unittest.mock import patch
 
-from location_history import management, store
-from location_history.operation import Cancelled, Operation
+from beenthere import management, store
+from beenthere.operation import Cancelled, Operation
 
 
 class CancellationTests(unittest.TestCase):

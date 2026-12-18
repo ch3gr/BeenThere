@@ -20,4 +20,5 @@ private/
 .ruff_cache/
 build/
 dist/
+/BeenThere.exe
 *.egg-info/

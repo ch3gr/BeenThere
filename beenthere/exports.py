@@ -7,6 +7,7 @@ from math import cos, radians, sin
 from operator import itemgetter
 from pathlib import Path
 
+from . import APP_NAME
 from .operation import checkpoint, finish
 
 RADIUS_M = 6_371_000
@@ -71,7 +72,7 @@ def _xyz(stream, rows, options):
 
 
 def _obj(stream, rows, options):
-    stream.write(f"# Location History | {options.layout} | Y up | {options.metres_per_unit} m/unit\n")
+    stream.write(f"# {APP_NAME} | {options.layout} | Y up | {options.metres_per_unit} m/unit\n")
     index = 0
     for segment, points in groupby(_project(rows, options), key=lambda pair: pair[0]["segment_id"]):
         first = index + 1

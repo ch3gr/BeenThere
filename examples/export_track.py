@@ -1,10 +1,10 @@
-"""Export a filtered map track from a read-only database, without launching Qt."""
+"""Export a filtered BeenThere track from a read-only database, without launching Qt."""
 import argparse
 from pathlib import Path
 import sqlite3
 
 from examples.query import milliseconds
-from location_history import exports, store
+from beenthere import exports, store
 
 
 def main(args=None):

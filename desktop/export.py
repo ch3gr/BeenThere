@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QPushButton, QVBoxLayout, QWidget)
 
-from location_history.exports import EXTENSIONS, Options
+from beenthere.exports import EXTENSIONS, Options
 from .timeline import format_utc
 
 

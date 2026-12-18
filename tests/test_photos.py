@@ -13,8 +13,8 @@ from PIL.ExifTags import Base, IFD
 from PIL.TiffImagePlugin import IFDRational as R
 from pillow_heif import register_heif_opener
 
-from location_history import management, photos, store
-from location_history.operation import Cancelled, Operation
+from beenthere import management, photos, store
+from beenthere.operation import Cancelled, Operation
 
 
 def photo(path, date="2022:03:04", minute=1, *, offset=None, longitude=30):

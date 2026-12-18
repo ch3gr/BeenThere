@@ -1,4 +1,4 @@
-"""Launch with an optional path to an existing local database."""
+"""Launch BeenThere with an optional path to an existing local database."""
 import argparse
 from pathlib import Path
 import sys
@@ -6,6 +6,7 @@ import sys
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
+from beenthere import APP_NAME
 from desktop.window import Window
 
 
@@ -35,16 +36,25 @@ def display_name(screen):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    # The bundle extracts resources to a temporary directory. Keep user
+    # files beside the executable, shared with the source launcher.
+    frozen = getattr(sys, "frozen", False)
+    root = Path(sys.executable if frozen else __file__).resolve().parent
+    parser = argparse.ArgumentParser(prog=APP_NAME, description=__doc__)
     parser.add_argument("database", type=Path, nargs="?")
-    parser.add_argument("--screen", help="Preferred display name, e.g. DISPLAY3")
+    parser.add_argument("--screen", default="DISPLAY3" if frozen else None,
+                        help="Preferred display name, e.g. DISPLAY3")
     args = parser.parse_args()
+    if frozen and args.database is None:
+        default = root / "data" / "history.sqlite"
+        if default.is_file():
+            args.database = default
     app = QApplication(sys.argv[:1])
-    app.setApplicationName("Location History")
+    app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     app.setStyleSheet((Path(__file__).parent / "desktop/style.qss").read_text(encoding="utf-8"))
-    settings = QSettings(str(Path(__file__).resolve().parent / ".local" / "preferences.ini"),
+    settings = QSettings(str(root / ".local" / "preferences.ini"),
                          QSettings.IniFormat)
     window = Window(settings)
     screen = next((s for s in app.screens() if args.screen and

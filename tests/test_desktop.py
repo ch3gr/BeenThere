@@ -11,18 +11,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from desktop.window import Window, utc
 from desktop.map import GAP_COLOR, color
 from desktop.overview import Mark
 from desktop.consolidate import ConsolidateDialog
 from desktop.export import ExportDialog
-from location_history.exports import Options
+from beenthere.exports import Options
 from desktop.review import ReviewDialog, SourceDialog
 from desktop.timezone import ZoneDialog, system_zone
 from zoneinfo import available_timezones
-from location_history import store
+from beenthere import store
 
 
 class DesktopTests(unittest.TestCase):
@@ -32,6 +32,22 @@ class DesktopTests(unittest.TestCase):
         cls.app.setStyle("Fusion")
         cls.app.setStyleSheet((Path(__file__).resolve().parents[1] /
                                "desktop/style.qss").read_text(encoding="utf-8"))
+
+    def test_application_labels(self):
+        self.assertEqual(self.window.windowTitle(), "BeenThere")
+
+    def test_branding_and_database_actions(self):
+        w = self.window
+        self.assertEqual(w.findChild(QLabel, "title").text(), "BeenThere")
+        for button, method, action in [(w.new, "getSaveFileName", "New"),
+                                       (w.open, "getOpenFileName", "Open")]:
+            with patch("desktop.window.QFileDialog." + method, return_value=("", "")) as dialog:
+                button.click()
+            self.assertEqual(dialog.call_args.args[1], f"{action} BeenThere database")
+            self.assertIn("BeenThere databases", dialog.call_args.args[3])
+        with patch("desktop.window.QFileDialog.getOpenFileNames", return_value=([], "")) as dialog:
+            w.add.click()
+        self.assertEqual(dialog.call_args.args[1], "Import into BeenThere")
 
     def settle(self):
         deadline = time.monotonic() + 10
@@ -263,7 +279,7 @@ class DesktopTests(unittest.TestCase):
         reopened.close()
 
     def test_escape_during_consolidation(self):
-        from location_history.operation import checkpoint
+        from beenthere.operation import checkpoint
 
         def wait_for_cancel(*args):
             for _ in range(500):

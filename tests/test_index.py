@@ -4,9 +4,9 @@ import json
 import unittest
 
 from desktop.overview import MapCache, Mark, merge_neighbors
-from location_history import management, store
-from location_history.coverage import coverage
-from location_history.index import HistoryIndex
+from beenthere import management, store
+from beenthere.coverage import coverage
+from beenthere.index import HistoryIndex
 
 
 class IndexTests(unittest.TestCase):

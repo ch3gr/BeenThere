@@ -11,9 +11,9 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QFileDialog,
                                QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from location_history import management, store
-from location_history.operation import Cancelled, Operation
-from location_history.coverage import adjacent_day, coverage
+from beenthere import APP_NAME, management, store
+from beenthere.operation import Cancelled, Operation
+from beenthere.coverage import adjacent_day, coverage
 from .basemap import load_world, prepare
 from .export import choose_track
 from .map import Map, color, gap_icon
@@ -95,7 +95,7 @@ class Window(QMainWindow):
         self.settings = settings
         self.restore_view = None
         self.cache = self.viewport_job = None
-        self.setWindowTitle("Location History")
+        self.setWindowTitle(APP_NAME)
         self.resize(1300, 880)
         self.path = None
         self.sources = []
@@ -120,7 +120,7 @@ class Window(QMainWindow):
         root.setSpacing(0)
         header = QFrame(objectName="header")
         top = line(header, 10, (21, 14, 18, 14))
-        top.addWidget(label("Location History", "title"))
+        top.addWidget(label(APP_NAME, "title"))
         self.filename = label("Create or open a database", "file")
         top.addWidget(self.filename, 1)
         self.new = button("New", lambda: self.choose(True))
@@ -408,7 +408,7 @@ class Window(QMainWindow):
             return
         if error:
             self.message.setText(error)
-            QMessageBox.warning(self, "Location History", error)
+            QMessageBox.warning(self, APP_NAME, error)
             if lock and self.path:
                 self.refresh()
         else:
@@ -473,8 +473,8 @@ class Window(QMainWindow):
 
     def choose(self, create):
         dialog = QFileDialog.getSaveFileName if create else QFileDialog.getOpenFileName
-        name, _ = dialog(self, "New database" if create else "Open database", "",
-                         "Location history (*.sqlite *.sqlite3 *.db);;All files (*)")
+        name, _ = dialog(self, f"New {APP_NAME} database" if create else f"Open {APP_NAME} database", "",
+                         f"{APP_NAME} databases (*.sqlite *.sqlite3 *.db);;All files (*)")
         if name:
             path = Path(name)
             if create and not path.suffix:
@@ -723,7 +723,7 @@ class Window(QMainWindow):
                              if self.sources else "Import a location export or set up Phone Photos in Sources.")
 
     def import_data(self):
-        names, _ = QFileDialog.getOpenFileNames(self, "Import location history", "",
+        names, _ = QFileDialog.getOpenFileNames(self, f"Import into {APP_NAME}", "",
                                                "Location exports (*.kml *.json *.csv)")
         if not names:
             return

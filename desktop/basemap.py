@@ -10,7 +10,8 @@ from PySide6.QtCore import QPointF, QRectF, QStandardPaths, QUrl, Qt
 from PySide6.QtGui import QColor, QImage, QPainterPath, QPolygonF
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkRequest
 
-from location_history.operation import checkpoint
+from beenthere import APP_NAME
+from beenthere.operation import checkpoint
 
 
 def project(lat, lon):
@@ -109,7 +110,7 @@ class Tiles:
             request = QNetworkRequest(url)
             request.setAttribute(QNetworkRequest.CacheLoadControlAttribute,
                                  QNetworkRequest.PreferCache)
-            request.setRawHeader(b"User-Agent", b"LocationHistory-PySide-Desktop/1.0")
+            request.setRawHeader(b"User-Agent", f"{APP_NAME}-PySide-Desktop/1.0".encode("ascii"))
             request.setTransferTimeout(12000)
             reply = self.manager.get(request)
             self.pending[key] = reply

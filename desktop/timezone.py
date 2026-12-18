@@ -6,7 +6,7 @@ from PySide6.QtCore import QDateTime, Qt, QTimeZone
 from PySide6.QtWidgets import (QComboBox, QCompleter, QDialog, QDialogButtonBox,
                                QLabel, QVBoxLayout)
 
-from location_history.readers import parse_zone
+from beenthere.readers import parse_zone
 
 
 def offset_name(minutes):

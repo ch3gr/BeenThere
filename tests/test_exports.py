@@ -5,10 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from location_history import exports, resample, store
-from location_history.consolidation import Rules, consolidate
-from location_history.index import HistoryIndex
-from location_history.operation import Cancelled, Operation
+from beenthere import exports, resample, store
+from beenthere.consolidation import Rules, consolidate
+from beenthere.index import HistoryIndex
+from beenthere.operation import Cancelled, Operation
 
 ALL = (0, 4_000_000_000_000)
 
@@ -44,6 +44,7 @@ class ExportTests(unittest.TestCase):
         path = self.root / "globe.obj"
         store.export_track(self.path, path, *ALL, options=exports.Options("obj", "globe", 1000))
         lines = path.read_text().splitlines()
+        self.assertTrue(lines[0].startswith("# BeenThere | "))
         self.assertEqual([s for s in lines if s.startswith(("l ", "p "))], ["l 1 2 3", "p 4"])
         self.assertEqual(list(map(float, lines[2].split()[1:])), [0, 0, 6371])
 

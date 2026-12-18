@@ -5,10 +5,10 @@ import json
 import unittest
 from unittest.mock import patch
 
-from location_history import management, resample, store
-from location_history.consolidation import Rules, consolidate
-from location_history.index import HistoryIndex
-from location_history.operation import Cancelled, Operation
+from beenthere import management, resample, store
+from beenthere.consolidation import Rules, consolidate
+from beenthere.index import HistoryIndex
+from beenthere.operation import Cancelled, Operation
 
 ALL = (0, 4_000_000_000_000)
 

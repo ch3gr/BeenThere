@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from examples.query import milliseconds, query
-from location_history import store
-from location_history.coverage import BUCKETS, DAY_MS, adjacent_day, coverage
+from beenthere import store
+from beenthere.coverage import BUCKETS, DAY_MS, adjacent_day, coverage
 
 
 HEADER = '"Date","Time","Latitude","Longitude","Accuracy(m)"\n'
@@ -57,7 +57,7 @@ os._exit(0)
         self.assertEqual(caught.exception.sqlite_errorcode, sqlite3.SQLITE_READONLY_ROLLBACK)
 
     def test_open_recovers_interrupted_write_after_removal(self):
-        from location_history.management import edit_source
+        from beenthere.management import edit_source
         store.import_files(self.db, [self.google("old.json", location())])
         edit_source(self.db, store.summary(self.db)[0][0])
         self.interrupt_writer()

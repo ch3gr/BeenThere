@@ -8,7 +8,7 @@ from time import perf_counter
 
 from desktop.overview import MapCache
 from desktop.window import load_page
-from location_history import store
+from beenthere import store
 
 
 def measure(label, function, *args):

@@ -1,10 +1,10 @@
-# Location History
+# BeenThere
 
 A standalone Windows desktop app for inspecting personal KML, Google JSON, App Usage (PRO) CSV and GPS fixes from phone photos. Python and SQLite handle the history. PySide6 draws the map locally.
 
 ## Open the map
 
-Double-click the project's **.cmd** launcher (`LocationHistory.cmd` or `Location History.cmd`). It opens `data\history.sqlite` when present and prefers DISPLAY3, with the primary display as fallback. On a fresh checkout, set up the environment first and use **New** to choose a new database file. **Open** selects an existing Location History database.
+Double-click **BeenThere.exe** or use **BeenThere.cmd** to run the Python source. Each launcher opens `data\history.sqlite` when present and prefers DISPLAY3, with the primary display as fallback. On a fresh checkout, set up the environment first and use **New** to choose a new database file. **Open** selects an existing BeenThere database. Existing databases and preferences work without conversion. The SQLite v1 view remains `track`.
 
 - Choose **Solo** on a source to see its track up close. **Show all** restores every source. The date interval stays in effect until **Reset**.
 - Drag to pan, scroll over a point to zoom, or use **+**, **−** and **Fit visible**. Small-scale count markers use colored arcs to show which sources are present. Zoom in for individual points.
@@ -123,6 +123,19 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 
 If using a regular Python 3.12 installation with pip, replace the two uv commands with `python -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Activation is optional. No Qt SDK, WebEngine, JavaScript, web server or separate application is required.
 
+### Build BeenThere.exe on Windows
+
+Run these commands from the project root after creating the virtual environment. Close any running copy of BeenThere.exe before rebuilding.
+
+```powershell
+uv pip install --python .venv\Scripts\python.exe -r requirements-build.txt
+.\.venv\Scripts\python.exe -m PyInstaller --distpath . BeenThere.spec
+```
+
+The executable includes Python, Qt, timezones and the offline map. It can run on its own in a writable folder. It looks for `data\history.sqlite` and saves `.local\preferences.ini` beside the executable. Neither file is bundled. Rebuild after source changes to update the executable. Git ignores the generated binary.
+
+For Python scripts that import the processing package directly, use `from beenthere import store` and the same module names as before. The standalone SQLite reader needs no changes.
+
 ## Import and privacy
 
 **Import** accepts several files in one transaction. File contents are identified by SHA-256. A renamed copy is skipped. Overlapping but different files retain their own raw observations. A malformed file or a file with no valid observations rolls back the batch. For partially valid files, the source card summarizes rejected rows and warnings. Hover over the date for the exact UTC range or over a shortened filename for its full name.
@@ -174,7 +187,7 @@ The view collapses exact time, latitude and longitude matches. Raw metadata rema
 
 ## Implementation and limits
 
-- `location_history/` contains the Qt-independent importers, SQLite access, source management, quality reports, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, playback, review dialogs, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
+- `beenthere/` contains the Qt-independent importers, SQLite access, source management, quality reports, segmentation, paging and CSV writer. `desktop/` contains the Qt thread pool, playback, review dialogs, window, map and tile client. Background tasks own their connections. Generation numbers discard old view results.
 - JSON and CSV stream. KML holds one track's elements at a time. Full-resolution export streams every matching row. Imports, exclusions and gap changes rebuild segments. Filtered exports and reports may still scan earlier observations.
 - The display uses Web Mercator with latitude clipped near ±85.05°. The desktop index keeps double precision coordinates and millisecond times. SQLite retains full metadata, and the standalone query example still requires only the Python standard library.
 - [PROJECT_SPEC.md](PROJECT_SPEC.md) preserves the handoff. [Verification notes](VERIFICATION.md) describe the checks run so far.

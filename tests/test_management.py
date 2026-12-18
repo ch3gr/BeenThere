@@ -3,8 +3,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from examples.query import query
-from location_history import management, store
-from location_history.coverage import adjacent_day, coverage, period_bounds
+from beenthere import management, store
+from beenthere.coverage import adjacent_day, coverage, period_bounds
 
 HEADER = '"Date","Time","Latitude","Longitude","Accuracy(m)"\n'
 ALL = 0, 4_000_000_000_000
